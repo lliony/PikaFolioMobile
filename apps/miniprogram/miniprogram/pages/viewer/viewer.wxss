@@ -1,0 +1,89 @@
+.viewer {
+  background: #101112;
+  padding: 0 20rpx env(safe-area-inset-bottom);
+}
+.area,
+movable-view {
+  width: 100vw;
+  height: 50vh;
+}
+.area {
+  margin: 16rpx -20rpx;
+}
+.wide,
+.wide movable-view {
+  height: 86vh;
+}
+movable-view {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.photo {
+  position: relative;
+  overflow: hidden;
+}
+.photo image,
+.original,
+.thirds {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+.original {
+  clip-path: inset(0 50% 0 0);
+  background: #101112;
+}
+.original:after {
+  content: "";
+  position: absolute;
+  left: 49.7%;
+  height: 100%;
+  width: 2rpx;
+  background: white;
+}
+.whole {
+  clip-path: none;
+}
+.whole:after {
+  display: none;
+}
+.thirds {
+  background:
+    linear-gradient(90deg, transparent 99%, #ffffffaa 99%),
+    linear-gradient(transparent 99%, #ffffffaa 99%);
+  background-size: 33.333% 33.333%;
+}
+.panel {
+  padding: 15rpx 22rpx;
+}
+.logo {
+  width: 62rpx;
+  height: 62rpx;
+  background: #fff;
+  border-radius: 14rpx;
+}
+.hist {
+  width: 145rpx;
+  height: 76rpx;
+}
+.stars {
+  gap: 0;
+  font-size: 35rpx;
+  color: #626366;
+  padding: 0 12rpx;
+}
+.star {
+  width: 36rpx;
+  height: 62rpx;
+}
+.circle {
+  width: 68rpx;
+  height: 68rpx;
+  min-height: 68rpx;
+}
+.between {
+  gap: 6rpx;
+}

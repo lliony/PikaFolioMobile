@@ -1,0 +1,155 @@
+.switch {
+  background: var(--sub);
+  padding: 6rpx;
+  border-radius: 999rpx;
+  gap: 0;
+}
+.head .pill {
+  padding: 0 16rpx;
+  min-height: 62rpx;
+  background: transparent;
+  box-shadow: none;
+}
+.dot {
+  width: 34rpx;
+  height: 34rpx;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #8885;
+}
+.chosen {
+  outline: 3rpx solid var(--accent);
+  outline-offset: 4rpx;
+}
+.sheen {
+  position: relative;
+  overflow: hidden;
+}
+.sheen:before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 35%;
+  background: linear-gradient(90deg, transparent, #fff4, transparent);
+  animation: shine 4s infinite;
+}
+@keyframes shine {
+  from {
+    transform: translateX(-220%) skew(-24deg);
+  }
+  40%,
+  to {
+    transform: translateX(220%) skew(-24deg);
+  }
+}
+.stage {
+  margin: 24rpx -28rpx 0;
+  position: relative;
+  height: 37vh;
+  padding-top: 90rpx;
+  padding-bottom: 18rpx;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.queue {
+  position: absolute;
+  left: 24rpx;
+  right: 24rpx;
+  top: 14rpx;
+}
+.queue .pill {
+  font-size: 22rpx;
+  min-height: 58rpx;
+}
+.thumb {
+  border-radius: 50%;
+  width: 62rpx;
+  height: 62rpx;
+  flex-shrink: 0;
+}
+.art {
+  box-shadow: 0 10rpx 26rpx #0002;
+  transition:
+    width 0.25s,
+    height 0.25s;
+}
+.error {
+  position: absolute;
+}
+.tabs view {
+  text-align: center;
+  flex: 1;
+  padding: 18rpx 0;
+  font-size: 28rpx;
+}
+.under {
+  color: var(--accent);
+  font-weight: 600;
+  border-bottom: 4rpx solid var(--accent);
+}
+.card {
+  width: 145rpx;
+  height: 152rpx;
+  font-size: 23rpx;
+  border-radius: 36rpx;
+  background: var(--sub);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12rpx;
+}
+.card.active {
+  background: #b8823425;
+}
+.all {
+  border: 2rpx dashed var(--muted);
+}
+.mini {
+  width: 90rpx;
+  height: 64rpx;
+  padding: 6rpx;
+  background: white;
+  box-shadow: 0 4rpx 8rpx #0002;
+}
+.mini image {
+  width: 100%;
+  height: 100%;
+}
+.brand,
+.travel,
+.fuji-recipe {
+  border-bottom: 9rpx solid white;
+}
+.polaroid,
+.poster {
+  border-bottom: 16rpx solid white;
+  width: 68rpx;
+}
+.film,
+.film-scan,
+.camera-flip {
+  background: #222;
+  border-top: 5rpx dashed #aaa;
+  border-bottom: 5rpx dashed #aaa;
+}
+.none {
+  padding: 0;
+}
+.journey,
+.journey image {
+  border-radius: 24rpx;
+}
+.popout,
+.floating {
+  box-shadow: 0 6rpx 12rpx #0007;
+}
+@media (max-height: 700px) {
+  .stage {
+    height: 29vh;
+  }
+  .rail {
+    margin: 10rpx 0;
+  }
+}

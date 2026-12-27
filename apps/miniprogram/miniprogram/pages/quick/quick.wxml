@@ -1,0 +1,61 @@
+<wxs module="sel">
+  module.exports.has=function(ids,id){return ids.indexOf(id)!==-1}
+</wxs>
+<view class="screen {{theme}}" style="padding-top:{{top}}px">
+  <view class="row">
+    <button aria-label="返回" bindtap="back">
+      <image class="icon" src="/icons/back.svg"/>
+    </button>
+    <view class="serif">PikaSync</view>
+  </view>
+  <view class="note section">仅在可信局域网使用明文 HTTP。开发者工具请开启「不校验合法域名」，真机请开启局域网调试。正式版连接受微信网络限制。</view>
+  <view class="panel">
+    <view class="between">
+      <text class="heading">桌面配对</text>
+      <button disabled="{{busy}}" bindtap="scan">扫码连接</button>
+    </view>
+    <input class="section" placeholder="局域网 IPv4 地址和端口" data-k="address" value="{{address}}" bindinput="input"/>
+    <view class="row">
+      <input class="grow" placeholder="PIN" type="number" password maxlength="16" value="{{pin}}" bindinput="input" data-k="pin"/>
+      <button class="primary" disabled="{{busy}}" bindtap="pair">配对</button>
+    </view>
+    <view class="section between">
+      <view>
+        {{state}}
+        <view wx:if="{{code}}" class="mono">核对码 {{code}}</view>
+      </view>
+      <button wx:if="{{code}}" disabled="{{busy}}" bindtap="refresh">刷新</button>
+    </view>
+  </view>
+  <view class="panel">
+    <view class="heading">桌面收件箱</view>
+    <view class="note" wx:if="{{!items.length}}">{{download?'暂无共享照片':'等待桌面端开放下载'}}</view>
+    <checkbox-group bindchange="select" data-k="incoming">
+      <label class="row section" wx:for="{{items}}" wx:key="id">
+        <checkbox disabled="{{busy}}" value="{{item.id}}" checked="{{sel.has(incoming,item.id)}}"/>
+        <text class="cut">{{item.name}}</text>
+      </label>
+    </checkbox-group>
+    <button disabled="{{busy||!download||!incoming.length}}" bindtap="transfer" data-k="receive">接收到图库 · {{incoming.length}}</button>
+  </view>
+  <view class="panel">
+    <view class="heading">本地发送队列</view>
+    <view class="note">来自图库的待导出照片。原图可能包含位置等 EXIF 信息。</view>
+    <checkbox-group bindchange="select" data-k="outgoing">
+      <label class="row section" wx:for="{{photos}}" wx:key="id">
+        <checkbox disabled="{{busy}}" value="{{item.id}}" checked="{{sel.has(outgoing,item.id)}}"/>
+        <image class="thumb" src="{{item.path}}" mode="aspectFill"/>
+        <text class="cut">{{item.name}}</text>
+      </label>
+    </checkbox-group>
+    <view class="row section">
+      <view class="pill {{mode===index?'selected':''}}" wx:for="{{['原图','装裱 JPG','2048 预览']}}" wx:key="*this" data-i="{{index}}" bindtap="mode">{{item}}</view>
+    </view>
+    <button disabled="{{busy||!upload||!outgoing.length}}" class="primary" data-k="send" bindtap="transfer">发送到桌面 · {{outgoing.length}}</button>
+  </view>
+  <view class="panel">
+    <view class="heading">最近传输 · {{history.length}} / 30</view>
+    <view class="note cut" wx:for="{{history}}" wx:key="index">{{item}}</view>
+  </view>
+  <canvas type="2d" id="output" class="hiddenCanvas"/>
+</view>

@@ -1,0 +1,14 @@
+{
+  "name": "pikafolio-miniprogram",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsc --outDir .build && node --test tests/*.test.cjs",
+    "check:size": "node scripts/check-size.mjs"
+  },
+  "devDependencies": {
+    "miniprogram-api-typings": "^5.3.2",
+    "typescript": "^5.9.3"
+  }
+}

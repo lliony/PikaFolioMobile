@@ -1,0 +1,13 @@
+{
+  "pages": [
+    "pages/gallery/gallery",
+    "pages/viewer/viewer",
+    "pages/export/export",
+    "pages/quick/quick",
+    "pages/settings/settings"
+  ],
+  "window": { "navigationStyle": "custom", "backgroundColor": "#F7F7F6" },
+  "usingComponents": { "floating-tab-bar": "/components/floating-tab-bar/index" },
+  "sitemapLocation": "sitemap.json",
+  "style": "v2"
+}

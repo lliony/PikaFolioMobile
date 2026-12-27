@@ -1,0 +1,3 @@
+.panel .note {
+  line-height: 1.9;
+}

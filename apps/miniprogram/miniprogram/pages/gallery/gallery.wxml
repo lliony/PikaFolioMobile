@@ -1,0 +1,52 @@
+<view class="screen {{theme}}" style="padding-top:{{top}}px">
+  <view class="between">
+    <view class="grow">
+      <view class="serif">PikaFolio</view>
+      <view class="note">我的画册 · {{total}} 张</view>
+    </view>
+    <button aria-label="快传" bindtap="go" data-page="quick">
+      <image class="icon" src="/icons/sync.svg"/>
+    </button>
+    <button aria-label="设置" bindtap="go" data-page="settings">
+      <image class="icon" src="/icons/settings.svg"/>
+    </button>
+    <button bindtap="multi">{{multi?'完成':'多选'}}</button>
+  </view>
+  <view class="row section">
+    <input class="grow" placeholder="搜索照片、标签或器材" value="{{query}}" bindinput="change" data-key="query"/>
+    <button class="primary" bindtap="album">从相册导入</button>
+  </view>
+  <scroll-view scroll-x class="rail">
+    <view class="row">
+      <view class="pill {{filter===index?'selected':''}}" wx:for="{{filters}}" wx:key="*this" data-i="{{index}}" bindtap="filter">{{item}}</view>
+    </view>
+  </scroll-view>
+  <view class="row note">
+    <picker class="grow cut" range="{{sets}}" value="{{set}}" bindchange="change" data-key="set">{{sets[set]}} ﹀</picker>
+    <picker range="{{sorts}}" value="{{sort}}" bindchange="change" data-key="sort">{{sorts[sort]}} ﹀</picker>
+    <view bindtap="stack">{{stack?'展开连拍':'堆叠连拍'}}</view>
+  </view>
+  <view wx:for="{{groups}}" wx:key="key" wx:for-item="group">
+    <view class="row section">
+      <text class="serif">{{group.date}}</text>
+    </view>
+    <view class="grid">
+      <view wx:for="{{group.items}}" wx:key="id" class="tile {{index===0?'hero':''}} {{item.selected?'picked':''}}" data-id="{{item.id}}" bindtap="tap">
+        <image mode="aspectFill" src="{{item.path}}"/>
+        <view wx:if="{{item.queue}}" class="badge primary" aria-label="已入队"><image src="/icons/check.svg" class="tick"/></view>
+        <view class="kind">{{item.demo?'示例 · ':''}}{{item.stack>1?'连拍 '+item.stack:item.format}}</view>
+        <view class="meta row">
+          <text>{{item.flag===1?'留旗':item.flag===-1?'弃旗':''}}</text>
+          <text>{{['','★','★★','★★★','★★★★','★★★★★'][item.stars]}}</text>
+          <text wx:if="{{item.selected}}">已选</text>
+        </view>
+      </view>
+    </view>
+  </view>
+  <view wx:if="{{!groups.length}}" class="empty">没有匹配照片，试试其他筛选条件</view>
+  <view wx:if="{{multi}}" class="dock row">
+    <text>{{ids.length}}</text>
+    <view wx:for="{{['留旗','入队','移出','标签','集合']}}" wx:key="*this" bindtap="act" data-k="{{['keep','add','remove','tag','set'][index]}}">{{item}}</view>
+  </view>
+  <floating-tab-bar wx:else active="gallery" count="{{count}}"/>
+</view>

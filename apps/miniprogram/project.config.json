@@ -1,0 +1,7 @@
+{
+  "appid": "touristappid",
+  "projectname": "PikaFolio",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "miniprogram/",
+  "setting": { "useCompilerPlugins": ["typescript"], "es6": true, "minified": true, "postcss": true }
+}

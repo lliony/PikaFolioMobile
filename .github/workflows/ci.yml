@@ -12,6 +12,18 @@ permissions:
   contents: read
 
 jobs:
+  miniprogram:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/miniprogram
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci && npm run typecheck && npm test && npm run check:size
+
   rust-core:
     runs-on: ubuntu-latest
     steps:

@@ -1,0 +1,106 @@
+import { db, queue, theme, inset, Tap, ds, Input, open, prompt, toast } from '../../services/store'
+import { importAlbum } from '../../services/media'
+import { day } from '../../core/naming'
+import { bursts } from '../../core/burst'
+import { Photo } from '../../core/types'
+type Tile = Photo & { selected: boolean; stack: number; format: string }
+Page({
+  data: {
+    ...inset(),
+    theme: theme(),
+    count: 0,
+    total: 0,
+    query: '',
+    filter: 0,
+    sort: 0,
+    set: 0,
+    sets: ['全部集合'],
+    multi: false,
+    ids: [] as string[],
+    stack: true,
+    groups: [] as { date: string; key: string; items: Tile[] }[],
+    filters: ['全部', '留旗', '四星+', '待导出', 'RAW+JPG', '器材', '弃旗'],
+    sorts: ['最新', '最早', '星级', '文件名'],
+  },
+  onShow() {
+    this.refresh()
+  },
+  refresh() {
+    const { query, filter, sort, set, ids, stack } = this.data
+    const list = db.list(query, filter, sort, set - 1),
+      groups = this.data.groups.slice(0, 0),
+      counts = new Map<string, number>()
+    if (stack) for (const g of bursts(list)) g.forEach((p, i) => counts.set(p.id, i ? 0 : g.length))
+    for (const p of list) {
+      if (counts.get(p.id) === 0) continue
+      const date = day(p.time),
+        tile = {
+          ...p,
+          format: /RAW\+JPG/i.test(p.name)
+            ? 'RAW+JPG'
+            : p.name.split('.').pop()!.toUpperCase().slice(0, 6),
+          selected: ids.includes(p.id),
+          stack: counts.get(p.id) || 1,
+        }
+      let group = groups[groups.length - 1]
+      if (!group || group.date !== date) {
+        group = { date, key: p.id, items: [] }
+        groups.push(group)
+      }
+      group.items.push(tile)
+    }
+    this.setData({
+      groups,
+      total: list.length,
+      count: queue().length,
+      theme: theme(),
+      sets: ['全部集合', ...db.state.sets.map((s) => s.name)],
+    })
+  },
+  change(e: Input) {
+    const k = e.currentTarget.dataset.key
+    this.setData({ [k]: k === 'query' ? e.detail.value : +e.detail.value })
+    this.refresh()
+  },
+  filter(e: Tap) {
+    this.setData({ filter: +ds(e).i })
+    this.refresh()
+  },
+  stack() {
+    this.setData({ stack: !this.data.stack })
+    this.refresh()
+  },
+  multi() {
+    this.setData({ multi: !this.data.multi, ids: [] })
+    this.refresh()
+  },
+  tap(e: Tap) {
+    const id = ds(e).id,
+      { ids, multi } = this.data
+    if (!multi) return open('viewer', id)
+    this.setData({ ids: ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id] })
+    this.refresh()
+  },
+  act(e: Tap) {
+    const ids = this.data.ids,
+      k = ds(e).k
+    if (!ids.length) return toast('请先选片')
+    if (k === 'tag' || k === 'set')
+      return prompt(k === 'tag' ? '输入标签' : '新建虚拟集合', (name) => {
+        if (k === 'tag') db.tag(ids, name)
+        else db.collect(name, ids)
+        this.multi()
+      })
+    db.update(ids, k === 'keep' ? { flag: 1 } : { queue: k === 'add' })
+    this.multi()
+    toast('已更新 ' + ids.length + ' 张')
+  },
+  go(e: Tap) {
+    open(ds(e).page)
+  },
+  async album() {
+    await importAlbum()
+    this.setData({ filter: 0, set: 0, query: '' })
+    this.refresh()
+  },
+})

@@ -1,0 +1,3 @@
+.panel .pill {
+  padding: 0 18rpx;
+}

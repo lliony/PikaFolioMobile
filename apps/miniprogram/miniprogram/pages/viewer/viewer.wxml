@@ -1,0 +1,53 @@
+<view class="screen dark viewer" style="padding-top:{{top}}px">
+  <view class="row" wx:if="{{!hide}}">
+    <button bindtap="back" aria-label="返回">
+      <image class="icon" src="/icons/back.svg"/>
+    </button>
+    <view class="grow cut">
+      {{p.name}}
+      <view class="note">{{index+1}} / {{photos.length}}</view>
+    </view>
+    <button bindtap="queue" class="{{p.queue?'active':''}}">{{p.queue?'✓ 待导出':'加入导出'}}</button>
+  </view>
+  <movable-area class="area {{hide?'wide':''}}">
+    <movable-view direction="all" scale scale-min="1" scale-max="6" scale-value="{{zoom}}" bindtap="tap" bindtouchstart="start" bindlongpress="hold" bindtouchend="release" bindtouchcancel="release">
+      <view class="photo" style="{{box}}">
+        <image wx:if="{{!original}}" src="{{p.path}}" style="{{image}}" mode="scaleToFill"/>
+        <view wx:if="{{cut}}" class="thirds">
+        </view>
+        <view wx:if="{{compare || original}}" class="original {{original?'whole':''}}">
+          <image src="{{p.path}}" mode="aspectFit"/>
+        </view>
+      </view>
+    </movable-view>
+  </movable-area>
+  <block wx:if="{{!hide}}">
+    <scroll-view wx:if="{{cut}}" scroll-x class="rail">
+      <view class="row">
+        <view wx:for="{{crops}}" wx:key="*this" class="pill {{index===p.ratio?'selected':''}}" data-i="{{index}}" bindtap="ratio">{{item}}</view>
+      </view>
+    </scroll-view>
+    <view class="panel row" wx:if="{{showInfo}}">
+      <image wx:if="{{logo}}" src="{{logo}}" class="logo" mode="aspectFit"/>
+      <view class="grow">
+        <view>{{p.meta.model||'未记录机型'}}</view>
+        <view class="note cut">{{p.meta.lens||''}} {{p.meta.date||''}}</view>
+        <view class="note mono">{{info||p.width+' × '+p.height}}</view>
+      </view>
+      <canvas type="2d" id="hist" class="hist"/>
+    </view>
+    <view class="between">
+      <view class="pill stars">
+        <image wx:for="{{[1,2,3,4,5]}}" wx:key="*this" bindtap="rate" data-n="{{item}}" aria-label="{{item}} 星" src="/icons/{{p.stars>=item?'star-filled':'star'}}.svg" mode="aspectFit" class="star"/>
+      </view>
+      <view class="circle {{(index===0&&p.flag===1)||(index===1&&p.flag===-1)||(index===3&&cut)||(index===4&&compare)||(index===5&&showInfo)?'active':''}}" wx:for="{{tools}}" wx:key="*this" data-k="{{item}}" bindtap="tool" aria-label="{{labels[index]}}" aria-role="button">
+        <image class="icon" src="/icons/{{item}}.svg"/>
+      </view>
+    </view>
+    <scroll-view scroll-x class="rail" scroll-into-view="frame{{index}}">
+      <view class="row">
+        <image wx:for="{{photos}}" wx:key="id" id="frame{{index}}" class="thumb {{item.id===p.id?'focus':''}}" src="{{item.path}}" data-i="{{index}}" bindtap="pick" mode="aspectFill"/>
+      </view>
+    </scroll-view>
+  </block>
+</view>

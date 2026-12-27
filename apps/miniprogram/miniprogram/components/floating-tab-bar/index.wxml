@@ -1,0 +1,13 @@
+<view class="island row" style="bottom:calc({{bottom}}px + 22rpx)">
+  <view class="slider {{active==='export'?'right':''}}">
+  </view>
+  <view class="tab row" data-page="gallery" bindtap="go" aria-role="button">
+    <image class="icon" src="/icons/gallery.svg"/>
+    图库
+  </view>
+  <view class="tab row" data-page="export" bindtap="go" aria-role="button">
+    <image class="icon" src="/icons/export.svg"/>
+    导出
+    <text class="count">{{count}}</text>
+  </view>
+</view>
