@@ -1,5 +1,17 @@
 import Foundation
+import CoreText
 import PikaNative
+
+private let chineseFontPath: String? = {
+    let paths = ["PingFangSC-Regular", "STHeitiSC-Medium", "HiraginoSansGB-W3", "HiraginoSans-W3"].compactMap { name -> String? in
+        let font = CTFontCreateWithName(name as CFString, 16, nil)
+        guard CTFontCopyPostScriptName(font) as String == name else { return nil }
+        return (CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL)?.path
+    } + ["/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Core/PingFang.ttc",
+         "/System/Library/Fonts/STHeiti Medium.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc",
+         "/System/Library/Fonts/Core/HiraginoKakuGothic.ttc"]
+    return paths.first { FileManager.default.isReadableFile(atPath: $0) }
+}()
 
 public enum StudioIssue: LocalizedError {
     case missing, render(String)
@@ -41,15 +53,19 @@ extension PhotoAsset {
         guard let url = fileURL else { throw StudioIssue.missing }
         let caption = spec.captionText.isEmpty ?
             "\(exif.camera)  \(exif.lens)\n\(exif.focalLength)  \(exif.aperture)  \(exif.shutter)  \(exif.iso)" : spec.captionText
+        let make = exif.make?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let detectedBrand = make.flatMap { $0.isEmpty ? nil : $0 } ?? exif.camera
         return FrameJob(id: id, source: PhotoSource(path: url.path, edits: nativeEdits),
                         frame: try spec.frame(), caption: caption,
                         watermark: spec.showWatermark ? spec.watermarkText : "", outside: spec.outside,
-                        style: FrameStyle(brand: exif.camera, fontPath: nil,
+                        style: FrameStyle(brand: spec.brand ?? detectedBrand, fontPath: chineseFontPath,
                                           watermarkPng: spec.showWatermark ? spec.watermarkFile.map {
                                               URL.applicationSupportDirectory.appending(path: $0).path
-                                          } : nil, watermarkLeft: false, date: dateDay, recipe: nil,
-                                          parameters: nil, film120: false, phone: false, bodyPng: nil,
-                                          maskPng: nil, zoom: nil, panX: 0, panY: 0))
+                                          } : nil, watermarkLeft: false, date: dateDay,
+                                          recipe: (spec.recipe ?? .chrome).rawValue,
+                                          parameters: (spec.recipe ?? .chrome).parameters,
+                                          film120: spec.film120 ?? false, phone: spec.phone ?? false, bodyPng: nil,
+                                          maskPng: nil, zoom: spec.zoom ?? 1.0, panX: 0, panY: 0))
     }
 }
 

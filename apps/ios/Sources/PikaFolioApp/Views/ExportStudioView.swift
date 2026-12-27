@@ -17,6 +17,7 @@ public struct ExportStudioView: View {
     @State private var activeIndex: Int = 0
     @State private var stageTone: Int = 0
     @State private var showAllBordersSheet = false
+    @State private var adjustingMargin = false
     @State private var importingMark = false
     @State private var showExportSheet = false
     public init(store: PikaStore) {
@@ -208,7 +209,7 @@ public struct ExportStudioView: View {
                             ForEach(BorderType.featuredSix) { b in
                                 let selected = spec.type == b
                                 Button {
-                                    store.updateBorderSpec(for: photo.id) { $0.type = b; if b == .none { $0.showCaption = false } }
+                                    store.updateBorderSpec(for: photo.id) { $0.type = b; if b == .none || b == .brand { $0.showCaption = b == .brand } }
                                 } label: {
                                     VStack(spacing: 4) {
                                         RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -253,32 +254,8 @@ public struct ExportStudioView: View {
                         }
                     }
 
-                    // Full-Pill Margin Slider
-                    HStack(spacing: 10) {
-                        Text("卡纸留白")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(p.textSub)
-                        Slider(
-                            value: Binding(
-                                get: { spec.marginMm },
-                                set: { val in store.updateBorderSpec(for: photo.id) { $0.marginMm = val } }
-                            ),
-                            in: 8...30,
-                            step: 1
-                        )
-                        .tint(p.accent)
-                        Text("\(Int(spec.marginMm))mm")
-                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(p.accent)
-                            .frame(width: 38, alignment: .trailing)
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(height: 38)
-                    .background(
-                        Capsule()
-                            .fill(p.surface)
-                            .overlay(Capsule().strokeBorder(p.hairline, lineWidth: 1))
-                    )
+                    frameControls(photo, spec, p)
+                        .onChange(of: spec.type) { adjustingMargin = false }
                 } else {
                     VStack(spacing: 8) { parameters(photo, spec) }
                         .tint(p.accent).foregroundStyle(p.text)
@@ -323,6 +300,65 @@ public struct ExportStudioView: View {
                 .presentationDetents([.large])
                 .presentationCornerRadius(PikaRadius.sheetTop)
         }
+    }
+
+    private func frameControls(_ photo: PhotoAsset, _ spec: BorderSpec, _ p: PikaPalette) -> some View {
+        let advanced = [.filmScan, .cameraFlip, .fujiRecipe, .journey, .brand].contains(spec.type)
+        return HStack(spacing: 6) {
+            if advanced && !adjustingMargin {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        switch spec.type {
+                        case .filmScan:
+                            choices(photo, \.film120, [false, true], false, p) { $0 ? "120 (1:1)" : "135 (3:2)" }
+                        case .cameraFlip:
+                            choices(photo, \.phone, [false, true], false, p) { $0 ? "手机机身" : "相机机身" }
+                        case .fujiRecipe:
+                            choices(photo, \.recipe, FilmRecipe.allCases, .chrome, p) { $0.rawValue }
+                        case .journey:
+                            choices(photo, \.zoom, [1.0, 1.2, 1.5], 1.0, p) { "\($0)×" }
+                        case .brand:
+                            ForEach(["自动识别","Leica","Fujifilm","Hasselblad","Sony","Canon","Nikon","Apple"], id: \.self) { name in
+                                chip(name, (spec.brand ?? "自动识别") == name, p) {
+                                    store.updateBorderSpec(for: photo.id) {
+                                        $0.brand = name == "自动识别" ? nil : name
+                                        $0.showCaption = true
+                                    }
+                                }
+                            }
+                        default: EmptyView()
+                        }
+                    }
+                }.id(spec.type)
+                chip("留白 \(Int(spec.marginMm))mm", false, p) { adjustingMargin = true }
+            } else {
+                Text("卡纸留白").foregroundStyle(p.textSub)
+                Slider(value: field(photo, \.marginMm), in: 8...30, step: 1).tint(p.accent)
+                Text("\(Int(spec.marginMm))mm").monospacedDigit().foregroundStyle(p.accent)
+                if advanced { chip("完成", true, p) { adjustingMargin = false } }
+            }
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .padding(.horizontal, 6).frame(height: 38)
+        .background(Capsule().fill(p.surfaceSubtle))
+    }
+
+    private func choices<T: Hashable>(_ photo: PhotoAsset, _ key: WritableKeyPath<BorderSpec,T?>,
+                                     _ values: [T], _ fallback: T, _ p: PikaPalette,
+                                     label: @escaping (T) -> String) -> some View {
+        let binding = field(photo, key)
+        return ForEach(values, id: \.self) { value in
+            chip(label(value), (binding.wrappedValue ?? fallback) == value, p) { binding.wrappedValue = value }
+        }
+    }
+
+    private func chip(_ title: String, _ active: Bool, _ p: PikaPalette, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).fixedSize().padding(.horizontal, 11).frame(height: 30)
+                .foregroundStyle(active ? p.accent : p.textSub)
+                .background(Capsule().fill(active ? p.accent.opacity(0.13) : p.surface))
+                .frame(height: 38).contentShape(Rectangle())
+        }.buttonStyle(PikaScaleButtonStyle()).accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func modeSegmentButton(_ title: String, selected: Bool, palette p: PikaPalette, action: @escaping () -> Void) -> some View {
@@ -394,7 +430,7 @@ public struct ExportStudioView: View {
                 ForEach(BorderType.allCases) { b in
                     let active = spec.type == b
                     Button {
-                        store.updateBorderSpec(for: photo.id) { $0.type = b; if b == .none { $0.showCaption = false } }
+                        store.updateBorderSpec(for: photo.id) { $0.type = b; if b == .none || b == .brand { $0.showCaption = b == .brand } }
                         showAllBordersSheet = false
                     } label: {
                         VStack(spacing: 5) {

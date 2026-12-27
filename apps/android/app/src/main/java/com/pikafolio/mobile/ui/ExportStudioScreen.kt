@@ -172,14 +172,7 @@ fun ExportStudioScreen(
                             }
                             Box(Modifier.weight(1f)) { CardSample(-1,false) { all = true } }
                         }
-                        Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().background(c.surface,Pill)
-                            .padding(horizontal = 14.dp),verticalAlignment = Alignment.CenterVertically) {
-                            Text("卡纸留白",color = c.secondary,fontSize = 12.sp)
-                            Slider(mat.width,{ change(mat.copy(width=it)) },Modifier.weight(1f),
-                                enabled = mat.kind != FrameKind.NONE, valueRange = 0f..20f,
-                                colors = SliderDefaults.colors(inactiveTrackColor = c.elevated))
-                            Text("%.1f%%".format(mat.width), color = c.text,fontFamily = FontFamily.Monospace,fontSize = 12.sp)
-                        }
+                        FrameControls(mat, ::change)
                     }
                     1 -> {
                         Rail { Capsule("信息条", selected = mat.caption) { change(mat.copy(caption = !mat.caption)) } }
@@ -222,6 +215,53 @@ fun ExportStudioScreen(
     if (output) {
         if (collage && countIssue(kind,queue.size) != null) StudioSheet({ output = false }) { Text(countIssue(kind,queue.size).orEmpty()) }
         else OutputSheet(queue,kind.takeIf { collage }, { overrides[it.uri] ?: global.value }, { output = false; tab = 2 }) { output = false }
+    }
+}
+
+@Composable
+private fun FrameControls(mat: Mat, change: (Mat) -> Unit) {
+    val c = Pika.current
+    var adjusting by remember(mat.kind) { mutableStateOf(false) }
+    val advanced = mat.kind in listOf(FrameKind.FILM_SCAN, FrameKind.CAMERA_FLIP,
+        FrameKind.FUJI_RECIPE, FrameKind.JOURNEY, FrameKind.BRAND)
+    val width = "%.1f%%".format(mat.width)
+    Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(48.dp).background(c.surface, Pill)
+        .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (advanced && !adjusting) {
+            key(mat.kind) {
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
+                    when (mat.kind) {
+                        FrameKind.FILM_SCAN -> {
+                            Capsule("135 (3:2)", selected = !mat.film120) { change(mat.copy(film120 = false)) }
+                            Capsule("120 (1:1)", selected = mat.film120) { change(mat.copy(film120 = true)) }
+                        }
+                        FrameKind.CAMERA_FLIP -> {
+                            Capsule("相机机身", selected = !mat.phone) { change(mat.copy(phone = false)) }
+                            Capsule("手机机身", selected = mat.phone) { change(mat.copy(phone = true)) }
+                        }
+                        FrameKind.FUJI_RECIPE -> FilmRecipe.entries.forEach {
+                            Capsule(it.title, selected = mat.recipe == it) { change(mat.copy(recipe = it)) }
+                        }
+                        FrameKind.JOURNEY -> listOf(1.0, 1.2, 1.5).forEach {
+                            Capsule("$it×", selected = mat.zoom == it) { change(mat.copy(zoom = it)) }
+                        }
+                        FrameKind.BRAND -> listOf(null, "Leica", "Fujifilm", "Hasselblad", "Sony", "Canon", "Nikon", "Apple").forEach {
+                            Capsule(it ?: "自动识别", selected = mat.brand == it) { change(mat.copy(brand = it, caption = true)) }
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            Capsule("留白 $width") { adjusting = true }
+        } else {
+            Text("卡纸留白", color = c.secondary, fontSize = 12.sp)
+            Slider(mat.width, { change(mat.copy(width = it)) }, Modifier.weight(1f),
+                enabled = mat.kind != FrameKind.NONE, valueRange = 0f..20f,
+                colors = SliderDefaults.colors(inactiveTrackColor = c.elevated))
+            Text(width, color = c.text, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            if (advanced) Capsule("完成", selected = true) { adjusting = false }
+        }
     }
 }
 

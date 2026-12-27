@@ -280,13 +280,15 @@ extension PikaStore {
                   let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int
             else { throw StudioIssue.missing }
             let rotated = (info[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
-            let model = (info[kCGImagePropertyTIFFDictionary] as? [CFString:Any])?[kCGImagePropertyTIFFModel] as? String
+            let tiff = info[kCGImagePropertyTIFFDictionary] as? [CFString:Any]
+            let model = tiff?[kCGImagePropertyTIFFModel] as? String
             return PhotoAsset(id: file.deletingPathExtension().lastPathComponent, localIdentifier: file.lastPathComponent,
                               title: item.name, filename: item.name, dateDay: Date.now.formatted(.dateTime.day()),
                               dateGroupLabel: "局域网快传", formatBadge: file.pathExtension.uppercased(),
                               width: rotated ? h : w, height: rotated ? w : h, rotationDeg: 0, exifOriented: false,
                               crop: .full, rating: 0, flag: .none, queuedForExport: false, availability: .ready,
-                              exif: ExifSummary(camera: model ?? "", lens: "", focalLength: "", aperture: "", shutter: "", iso: ""),
+                              exif: ExifSummary(make: tiff?[kCGImagePropertyTIFFMake] as? String,
+                                                camera: model ?? "", lens: "", focalLength: "", aperture: "", shutter: "", iso: ""),
                               previewHexTop: 0x343434, previewHexBottom: 0x202020)
         }.value
         try addImported(photo)

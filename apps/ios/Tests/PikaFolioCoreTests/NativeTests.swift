@@ -41,6 +41,30 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(again.assets.count, store.assets.count)
     }
 
+    func testAdvancedFrameStyleAndChineseFont() throws {
+        let db = try temp().appending(path: "pika.db").path
+        let store = PikaStore(catalogPath: db)
+        let photo = store.assets[0]
+        var spec = BorderSpec.default
+        spec.brand = "Nikon"
+        spec.film120 = true
+        spec.phone = true
+        spec.recipe = .acros
+        spec.zoom = 1.5
+        spec.captionText = "中文摄影"
+        store.globalBorderSpec = spec
+        let saved = PikaStore(catalogPath: db).globalBorderSpec
+        XCTAssertEqual(saved, spec)
+        let style = try XCTUnwrap(photo.job(saved).style)
+        XCTAssertTrue(FileManager.default.isReadableFile(atPath: try XCTUnwrap(style.fontPath)))
+        XCTAssertEqual(style.brand, "Nikon")
+        XCTAssertTrue(style.film120 && style.phone)
+        XCTAssertEqual(style.recipe, "ACROS+R")
+        XCTAssertEqual(style.parameters, FilmRecipe.acros.parameters)
+        XCTAssertEqual(style.zoom, 1.5)
+        XCTAssertEqual(try photo.job(.default).style?.brand, photo.exif.camera)
+    }
+
     func testPreviewAndRender() throws {
         let store = PikaStore()
         let dir = try temp()
@@ -159,10 +183,14 @@ extension NativeTests {
         let url = dir.appending(path: "source.jpg")
         let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil))
         let exif = [kCGImagePropertyExifDateTimeOriginal:"2021:10:25 11:17:04"]
-        CGImageDestinationAddImageFromSource(destination, image, 0, [kCGImagePropertyExifDictionary:exif] as CFDictionary)
+        let tiff = [kCGImagePropertyTIFFMake: "SONY", kCGImagePropertyTIFFModel: "ILCE-7"]
+        CGImageDestinationAddImageFromSource(destination, image, 0, [
+            kCGImagePropertyExifDictionary: exif, kCGImagePropertyTIFFDictionary: tiff
+        ] as CFDictionary)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         let asset = try PhotoAsset.imported(Data(contentsOf: url))
         defer { if let file = asset.fileURL { try? FileManager.default.removeItem(at: file) } }
+        XCTAssertEqual(try asset.job(.default).style?.brand, "SONY")
         let task = StudioTask(assets: [asset], border: .default, layout: nil)
         for keep in [true, false] {
             let output = try task.render(into: dir, edge: 240, png: false, token: ExportToken(), preserveExif: keep)

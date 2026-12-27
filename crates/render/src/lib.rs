@@ -9,6 +9,24 @@ pub use frames::load_png;
 use image::{imageops, DynamicImage, Rgba, RgbaImage};
 use pika_domain::*;
 
+// 胶片画幅只影响成片，保留用户的非破坏性裁切记录。
+fn aperture(w: u32, h: u32, spec: &BorderSpec) -> (u32, u32) {
+    if spec.kind != BorderType::FilmScan {
+        return (w, h);
+    }
+    let ratio = if spec.style.film120 {
+        1.
+    } else if w >= h {
+        1.5
+    } else {
+        2. / 3.
+    };
+    (
+        w.min((h as f64 * ratio).round() as u32),
+        h.min((w as f64 / ratio).round() as u32),
+    )
+}
+
 pub fn compute_render_plan(
     src_w: u32,
     src_h: u32,
@@ -25,6 +43,7 @@ pub fn compute_render_plan(
     {
         return Err(PikaError::Invalid("边框版本、尺寸或比例"));
     }
+    let (src_w, src_h) = aperture(src_w, src_h, spec);
     let short = src_w.min(src_h) as f64;
     let pad = if spec.kind == None {
         0
@@ -96,6 +115,17 @@ pub fn render_border(
     if u64::from(w) * u64::from(h) > 50_000_000 || w.max(h) > 65535 {
         return Err(PikaError::Invalid("画布超过内存或编码上限"));
     }
+    let (aw, ah) = aperture(source.width(), source.height(), spec);
+    let source = if (aw, ah) == (source.width(), source.height()) {
+        source
+    } else {
+        source.crop_imm(
+            (source.width() - aw) / 2,
+            (source.height() - ah) / 2,
+            aw,
+            ah,
+        )
+    };
     let rect = plan.photo;
     let mut photo = if rect.w == source.width() && rect.h == source.height() {
         source.into_rgba8()
@@ -136,6 +166,39 @@ pub fn render_border(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn journey_watermark_stays_on_photo() {
+        let mut spec = BorderSpec {
+            kind: BorderType::Journey,
+            ..Default::default()
+        };
+        let src = DynamicImage::ImageRgba8(RgbaImage::from_pixel(480, 360, Rgba([0, 0, 0, 255])));
+        let (base, _) = render_border(src.clone(), &spec, 0).unwrap();
+        spec.watermark.text = "Studio".into();
+        spec.watermark.opacity = 255;
+        let (marked, _) = render_border(src, &spec, 0).unwrap();
+        let mut count = 0;
+        for (before, after) in base.pixels().zip(marked.pixels()) {
+            if before != after {
+                assert_eq!(before[0], 0);
+                count += 1;
+            }
+        }
+        assert!(count > 10);
+    }
+
+    #[test]
+    fn film_scan_uses_selected_aperture() {
+        let mut spec = BorderSpec {
+            kind: BorderType::FilmScan,
+            ..Default::default()
+        };
+        for (film120, expected) in [(false, (300, 200)), (true, (240, 240))] {
+            spec.style.film120 = film120;
+            let (_, plan) = render_border(DynamicImage::new_rgb8(300, 240), &spec, 0).unwrap();
+            assert_eq!((plan.photo.w, plan.photo.h), expected);
+        }
+    }
     #[test]
     fn dimensions_and_pixels() {
         for (kind, bottom) in [

@@ -163,9 +163,15 @@ pub(super) fn decorate(img: &mut RgbaImage, s: &BorderSpec, p: &RenderPlan) -> R
         return Ok(());
     }
     let r = p.photo;
-    let pad = r.w.min(r.h) / 40;
     let bottom = p.caption.map_or(r.y + r.h, |a| a.y + a.h);
     let outside = m.outside && p.canvas_height - bottom >= 8;
+    // 内侧水印避开圆角切掉的照片区域。
+    let pad = r.w.min(r.h)
+        / match s.kind {
+            BorderType::Journey if !outside => 11,
+            BorderType::CameraFlip if !outside && s.style.phone => 22,
+            _ => 40,
+        };
     let end = if outside {
         p.canvas_height
     } else {

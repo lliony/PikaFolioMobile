@@ -13,8 +13,23 @@ import uniffi.pika_core.*
 import java.io.File
 import java.util.UUID
 
+enum class FilmRecipe(val title: String, val parameters: String) {
+    CHROME("CLASSIC CHROME", "DR 400    /    H -1    S +2    COLOR +1    WB 5200K"),
+    NEGATIVE("CLASSIC NEG.", "DR 200    /    H -2    S +1    COLOR +2    WB 5600K"),
+    PROVA("PROVA", "DR 100    /    H 0    S 0    COLOR 0    WB AUTO"),
+    ACROS("ACROS+R", "DR 200    /    H +1    S +2    GRAIN STRONG    R")
+}
+
+private val chineseFontPath by lazy {
+    listOf("NotoSansCJK-Regular.ttc", "NotoSansCJK-VF.ttc", "NotoSansSC-Regular.otf",
+        "DroidSansFallback.ttf").map { File("/system/fonts", it) }
+        .firstOrNull { it.isFile && it.canRead() }?.path
+}
+
 data class Mat(val kind: FrameKind = FrameKind.BRAND, val width: Float = 6f, val caption: Boolean = true,
-    val watermark: String = "", val outside: Boolean = false, val captionText: String = "", val png: String? = null, val mask: String? = null) {
+    val watermark: String = "", val outside: Boolean = false, val captionText: String = "", val png: String? = null, val mask: String? = null,
+    val brand: String? = null, val film120: Boolean = false, val phone: Boolean = false,
+    val zoom: Double = 1.0, val recipe: FilmRecipe = FilmRecipe.CHROME) {
     val film get() = kind == FrameKind.FILM
     fun spec() = FrameSpec(kind, width.toDouble(), if (film) 0x191919ffu else 0xffffffffu, 2.2, caption)
 }
@@ -43,8 +58,8 @@ object CoreBridge {
             Matrix().apply { postRotate(photo.rotation.toFloat()) }, true)
     }
 
-    private fun caption(file: File, p: Photo): String {
-        if (p.camera.isNotEmpty()) return "${p.camera}  35mm\n${p.exif.replace("ƒ","f")}"
+    private fun metadata(file: File, p: Photo): Pair<String, String> {
+        if (p.camera.isNotEmpty()) return p.camera to "${p.camera}  35mm\n${p.exif.replace("ƒ","f")}"
         return runCatching {
             val exif = android.media.ExifInterface(file.path)
             fun attr(key: String) = exif.getAttribute(key).orEmpty()
@@ -57,8 +72,9 @@ object CoreBridge {
                 if (time in 0.000001..0.5) "1/${kotlin.math.round(1/time).toInt()}s" else if (time>0) "${time}s" else null,
                 attr("ISOSpeedRatings").takeIf { it.isNotEmpty() }?.let { "ISO $it" }
             ).joinToString("  ")
-            listOf(camera,params).filter { it.isNotEmpty() }.joinToString("\n")
-        }.getOrNull().orEmpty().ifBlank { "${p.day}   ${p.type}" }
+            val brand = attr("Make").ifBlank { attr("Model") }
+            brand to listOf(camera,params).filter { it.isNotEmpty() }.joinToString("\n")
+        }.getOrDefault("" to "")
     }
 
     private suspend fun stage(context: Context, dir: File, index: Int, p: Photo, edge: Int): PhotoSource {
@@ -89,9 +105,12 @@ object CoreBridge {
             ensureActive()
             val output = if (layout == null) {
                 val src = sources.single()
-                val text = mat.captionText.ifBlank { caption(File(src.path),photos.single()) }
+                val photo = photos.single()
+                val (brand, caption) = metadata(File(src.path), photo)
+                val text = mat.captionText.ifBlank { caption }.ifBlank { "${photo.day}   ${photo.type}" }
                 val job = FrameJob("photo",src,null,text,mat.watermark,mat.outside,
-                    FrameStyle(null,null,mat.png,false,photos.single().day.toString(),null,null,false,false,null,mat.mask,null,0.0,0.0))
+                    FrameStyle(mat.brand ?: brand, chineseFontPath, mat.png, false, photo.day.toString(),
+                        mat.recipe.title, mat.recipe.parameters, mat.film120, mat.phone, null, mat.mask, mat.zoom, 0.0, 0.0))
                 val row = exportBatch(listOf(job),dir.path,mat.spec(),OutputSpec(format,quality.toUByte(),edge.toUInt(),displayP3,preserveExif && !preview,adobe),null,token).single()
                 File(checkNotNull(row.outputPath) { row.failure ?: "渲染失败" })
             } else {

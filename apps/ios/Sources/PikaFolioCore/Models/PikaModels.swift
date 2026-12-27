@@ -35,6 +35,7 @@ public enum AssetAvailability: String, Codable, Equatable, Sendable {
 }
 
 public struct ExifSummary: Codable, Equatable, Sendable {
+    public let make: String?
     public let camera: String
     public let lens: String
     public let focalLength: String
@@ -44,6 +45,7 @@ public struct ExifSummary: Codable, Equatable, Sendable {
     public let colorSpace: String
 
     public init(
+        make: String? = nil,
         camera: String,
         lens: String,
         focalLength: String,
@@ -52,6 +54,7 @@ public struct ExifSummary: Codable, Equatable, Sendable {
         iso: String,
         colorSpace: String = "Display P3"
     ) {
+        self.make = make
         self.camera = camera
         self.lens = lens
         self.focalLength = focalLength
@@ -151,6 +154,19 @@ public enum CollageLayout: String, CaseIterable, Identifiable, Codable, Sendable
     }
 }
 
+public enum FilmRecipe: String, Codable, CaseIterable, Sendable {
+    case chrome = "CLASSIC CHROME", negative = "CLASSIC NEG.", prova = "PROVA", acros = "ACROS+R"
+
+    public var parameters: String {
+        switch self {
+        case .chrome: "DR 400    /    H -1    S +2    COLOR +1    WB 5200K"
+        case .negative: "DR 200    /    H -2    S +1    COLOR +2    WB 5600K"
+        case .prova: "DR 100    /    H 0    S 0    COLOR 0    WB AUTO"
+        case .acros: "DR 200    /    H +1    S +2    GRAIN STRONG    R"
+        }
+    }
+}
+
 public struct BorderSpec: Codable, Equatable, Sendable {
     public var type: BorderType
     public var marginMm: Double
@@ -160,6 +176,12 @@ public struct BorderSpec: Codable, Equatable, Sendable {
     public var watermarkText = "PikaFolio"
     public var outside = false
     public var watermarkFile: String?
+    // 旧版目录中的装裱设置没有这些键。
+    public var brand: String?
+    public var film120: Bool?
+    public var phone: Bool?
+    public var recipe: FilmRecipe?
+    public var zoom: Double?
 
     public static let `default` = BorderSpec(
         type: .brand,

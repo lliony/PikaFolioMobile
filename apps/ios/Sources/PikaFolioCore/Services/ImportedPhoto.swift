@@ -21,6 +21,7 @@ extension PhotoAsset {
         let time = exif?[kCGImagePropertyExifExposureTime] as? Double
         let lens = exif?[kCGImagePropertyExifLensModel] as? String
         let summary = ExifSummary(
+            make: tiff?[kCGImagePropertyTIFFMake] as? String,
             camera: tiff?[kCGImagePropertyTIFFModel] as? String ?? "PikaFolio",
             lens: lens ?? "",
             focalLength: (exif?[kCGImagePropertyExifFocalLength] as? NSNumber).map { "\($0)mm" } ?? "",
