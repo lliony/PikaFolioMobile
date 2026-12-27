@@ -273,7 +273,7 @@ private struct FocusPreview: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var pixels = CGSize.zero
-    @State private var scale = 1.0
+    @State private var scale: CGFloat = 1
     @State private var pan = CGSize.zero
     @State private var startScale: CGFloat?
     @State private var startPan: CGSize?
@@ -281,57 +281,97 @@ private struct FocusPreview: View {
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let ratio = max(pixels.width/max(1,size.width), pixels.height/max(1,size.height))
-            let focus = ratio > 0 ? ratio / displayScale : 1
-            let fit = CGSize(width: pixels.width/max(0.001,ratio), height: pixels.height/max(0.001,ratio))
-            NativePreview(job: StudioTask(assets: [asset],
-                border: BorderSpec(type: .none, marginMm: 0, showCaption: false, showWatermark: false), layout: nil),
-                edge: 0, loaded: { pixels = $0 })
-                .frame(width: size.width,height: size.height)
-                .scaleEffect(scale)
-                .offset(pan)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) { point in
-                    withAnimation(reduced ? nil : .spring(duration: 0.28)) {
-                        scale = scale == 1 ? focus : 1
-                        pan = bound(CGSize(width: (size.width/2-point.x)*(scale-1),
-                                           height: (size.height/2-point.y)*(scale-1)), fit, size)
-                    }
-                }
-                .gesture(MagnifyGesture().onChanged { value in
-                    let start = startScale ?? scale
-                    startScale = start
-                    scale = min(max(8,focus),max(min(1,focus),start * value.magnification))
-                }.onEnded { _ in
-                    startScale = nil
-                    settle(fit,size)
-                })
-                .simultaneousGesture(DragGesture().onChanged { value in
-                    guard scale > 1 else { return }
-                    let start = startPan ?? pan
-                    startPan = start
-                    let proposed = CGSize(width: start.width + value.translation.width,
-                                          height: start.height + value.translation.height)
-                    let limit = bound(proposed,fit,size)
-                    pan = reduced ? limit : CGSize(width: limit.width + (proposed.width-limit.width)*0.2,
-                                                   height: limit.height + (proposed.height-limit.height)*0.2)
-                }.onEnded { _ in
-                    startPan = nil
-                    settle(fit,size)
-                })
-                .onChange(of: scale) { _, value in zoomed = value != 1 }
-                .onChange(of: size) { _, _ in settle(fit,size) }
-                .onAppear { zoomed = false }
+            let info = metrics(for: size)
+            stageView(size: size, focus: info.focus, fit: info.fit)
         }
     }
 
+    private func metrics(for size: CGSize) -> (focus: CGFloat, fit: CGSize) {
+        let ratio = max(pixels.width / max(1, size.width), pixels.height / max(1, size.height))
+        let focus: CGFloat = ratio > 0 ? ratio / displayScale : 1
+        let safeRatio = max(0.001, ratio)
+        let fit = CGSize(width: pixels.width / safeRatio, height: pixels.height / safeRatio)
+        return (focus, fit)
+    }
+
+    private func stageView(size: CGSize, focus: CGFloat, fit: CGSize) -> some View {
+        let job = StudioTask(
+            assets: [asset],
+            border: BorderSpec(type: .none, marginMm: 0, showCaption: false, showWatermark: false),
+            layout: nil
+        )
+        return NativePreview(job: job, edge: 0, loaded: { pixels = $0 })
+            .frame(width: size.width, height: size.height)
+            .scaleEffect(scale)
+            .offset(pan)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { point in
+                handleDoubleTap(point: point, size: size, focus: focus, fit: fit)
+            }
+            .gesture(magnifyGesture(focus: focus, fit: fit, size: size))
+            .simultaneousGesture(dragGesture(fit: fit, size: size))
+            .onChange(of: scale) { _, value in zoomed = value != 1 }
+            .onChange(of: size) { _, _ in settle(fit, size) }
+            .onAppear { zoomed = false }
+    }
+
+    private func handleDoubleTap(point: CGPoint, size: CGSize, focus: CGFloat, fit: CGSize) {
+        withAnimation(reduced ? nil : .spring(duration: 0.28)) {
+            scale = scale == 1 ? focus : 1
+            let dx = (size.width / 2 - point.x) * (scale - 1)
+            let dy = (size.height / 2 - point.y) * (scale - 1)
+            pan = bound(CGSize(width: dx, height: dy), fit, size)
+        }
+    }
+
+    private func magnifyGesture(focus: CGFloat, fit: CGSize, size: CGSize) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                let start = startScale ?? scale
+                startScale = start
+                let upper: CGFloat = max(8, focus)
+                let lower: CGFloat = min(1, focus)
+                scale = min(upper, max(lower, start * value.magnification))
+            }
+            .onEnded { _ in
+                startScale = nil
+                settle(fit, size)
+            }
+    }
+
+    private func dragGesture(fit: CGSize, size: CGSize) -> some Gesture {
+        DragGesture()
+            .onChanged { value in
+                guard scale > 1 else { return }
+                let start = startPan ?? pan
+                startPan = start
+                let proposed = CGSize(
+                    width: start.width + value.translation.width,
+                    height: start.height + value.translation.height
+                )
+                let limit = bound(proposed, fit, size)
+                if reduced {
+                    pan = limit
+                } else {
+                    pan = CGSize(
+                        width: limit.width + (proposed.width - limit.width) * 0.2,
+                        height: limit.height + (proposed.height - limit.height) * 0.2
+                    )
+                }
+            }
+            .onEnded { _ in
+                startPan = nil
+                settle(fit, size)
+            }
+    }
+
     private func bound(_ value: CGSize, _ fit: CGSize, _ size: CGSize) -> CGSize {
-        let x = max(0,(fit.width*scale-size.width)/2)
-        let y = max(0,(fit.height*scale-size.height)/2)
-        return CGSize(width: min(x,max(-x,value.width)),height: min(y,max(-y,value.height)))
+        let x = max(0, (fit.width * scale - size.width) / 2)
+        let y = max(0, (fit.height * scale - size.height) / 2)
+        return CGSize(width: min(x, max(-x, value.width)), height: min(y, max(-y, value.height)))
     }
 
     private func settle(_ fit: CGSize, _ size: CGSize) {
-        withAnimation(reduced ? nil : .spring(duration: 0.25)) { pan = bound(pan,fit,size) }
+        withAnimation(reduced ? nil : .spring(duration: 0.25)) { pan = bound(pan, fit, size) }
     }
 }
