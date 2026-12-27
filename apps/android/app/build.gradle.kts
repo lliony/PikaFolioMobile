@@ -14,8 +14,19 @@ android {
         versionCode = 1
         versionName = "1.0.0"
     }
+    val signing = listOf("PIKA_KEYSTORE_PATH", "PIKA_KEYSTORE_PASSWORD", "PIKA_KEY_ALIAS", "PIKA_KEY_PASSWORD")
+        .map { providers.environmentVariable(it).orNull }
+    val releaseKey = if (signing.all { !it.isNullOrBlank() }) {
+        signingConfigs.create("release") {
+            storeFile = file(requireNotNull(signing[0]))
+            storePassword = signing[1]
+            keyAlias = signing[2]
+            keyPassword = signing[3]
+        }
+    } else null
     buildTypes {
         release {
+            if (releaseKey != null) signingConfig = releaseKey
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

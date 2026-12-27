@@ -181,3 +181,78 @@ fn popout_lifts_only_masked_subject() {
     assert_ne!(plain.get_pixel(x, y), lifted.get_pixel(x, y));
     assert_eq!(lifted.get_pixel(x, y).0, [175, 20, 32, 255]);
 }
+
+#[test]
+fn d65_primaries_and_profiles() {
+    use moxcms::ColorProfile;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("input.png");
+    image::RgbImage::from_fn(16, 16, |x, _| {
+        image::Rgb(if x < 8 { [255, 0, 0] } else { [0, 255, 0] })
+    })
+    .save(&src)
+    .unwrap();
+    for (color_space, profile, red, green) in [
+        (
+            ColorSpace::Srgb,
+            ColorProfile::new_srgb(),
+            [65535, 0, 0],
+            [0, 65535, 0],
+        ),
+        (
+            ColorSpace::DisplayP3,
+            ColorProfile::new_display_p3(),
+            [60128, 13126, 9081],
+            [30041, 64569, 19549],
+        ),
+        (
+            ColorSpace::AdobeRgb,
+            ColorProfile::new_adobe_rgb(),
+            [56268, 0, 0],
+            [37025, 65535, 15363],
+        ),
+    ] {
+        let path = dir.path().join(format!("{color_space:?}.tiff"));
+        let opts = ExportOptions {
+            color_space,
+            format: ExportFormat::Tiff16,
+            ..Default::default()
+        };
+        export_to_file(&src, &path, &Default::default(), &opts, &Default::default()).unwrap();
+        let mut d = tiff::decoder::Decoder::new(File::open(&path).unwrap()).unwrap();
+        let bytes = d.get_tag_u8_vec(tiff::tags::Tag::IccProfile).unwrap();
+        let expected = profile.encode().unwrap();
+        assert_eq!(bytes[..24], expected[..24]);
+        assert_eq!(bytes[36..], expected[36..]);
+        let img = image::open(path).unwrap().into_rgb16();
+        assert_eq!(img.get_pixel(0, 0).0, red, "{color_space:?}");
+        assert_eq!(img.get_pixel(15, 0).0, green, "{color_space:?}");
+        if color_space == ColorSpace::DisplayP3 {
+            let png = dir.path().join("wide.png");
+            export_to_file(
+                &src,
+                &png,
+                &Default::default(),
+                &ExportOptions {
+                    format: ExportFormat::Png,
+                    ..opts
+                },
+                &Default::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                ImageReader::open(&png)
+                    .unwrap()
+                    .into_decoder()
+                    .unwrap()
+                    .icc_profile()
+                    .unwrap()
+                    .unwrap(),
+                bytes
+            );
+            let img = image::open(png).unwrap().into_rgb8();
+            assert_eq!(img.get_pixel(0, 0).0, [234, 51, 35]);
+            assert_eq!(img.get_pixel(15, 0).0, [117, 251, 76]);
+        }
+    }
+}

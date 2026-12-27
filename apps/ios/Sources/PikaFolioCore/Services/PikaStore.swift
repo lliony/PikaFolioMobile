@@ -22,7 +22,7 @@ public enum ExportScope: String, Sendable {
 public final class PikaStore {
     public var themeMode: PikaThemeMode = .light
     public var assets: [PhotoAsset]
-    public var systemSource = false
+    public var systemSource = false { didSet { scheduleDraft() } }
     public var sourceAssets: [PhotoAsset] { assets.filter { ($0.systemID != nil) == systemSource } }
     public var keyword = ""
     public var order: OrderBy = .date
@@ -35,21 +35,63 @@ public final class PikaStore {
     public var selectedBatchIds: Set<String> = []
 
     public var viewerAssetId: String?
-    public var globalBorderSpec: BorderSpec = .default {
-        didSet { saveSettings("frame", globalBorderSpec) }
+    public var globalBorderSpec: BorderSpec = .default { didSet { scheduleDraft() } }
+    public var singleOverrides: [String: BorderSpec] = [:] { didSet { scheduleDraft() } }
+    public var output = StudioOutputSettings() { didSet { scheduleDraft() } }
+    @ObservationIgnored private var pendingDraft: Task<Void,Never>?
+    @ObservationIgnored private var restoring = true
+    private var queueOrder: [String] = []
+
+    private func scheduleDraft() {
+        guard !restoring else { return }
+        pendingDraft?.cancel()
+        pendingDraft = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            self?.flushDraft()
+        }
     }
-    public var singleOverrides: [String: BorderSpec] = [:] {
-        didSet { saveSettings("overrides", singleOverrides) }
-    }
-    private func saveSettings<T: Encodable>(_ key: String, _ settings: T) {
+
+    public func flushDraft() {
+        guard pendingDraft != nil, let catalog else { return }
+        pendingDraft?.cancel()
+        pendingDraft = nil
+        let draft = StudioDraft(system: systemSource, queue: queuedAssets.map(\.id),
+            collage: isCollageMode, layout: collageLayout, vertical: vertical, order: collageOrder,
+            turns: turns, layers: layerEdits.mapValues(DraftLayer.init), frame: globalBorderSpec,
+            overrides: singleOverrides, output: output)
         do {
-            let data = try JSONEncoder().encode(settings)
-            try catalog?.savePreference(name: key, value: String(decoding: data, as: UTF8.self))
+            let data = try JSONEncoder().encode(draft)
+            try catalog.saveStudioDraft(draft: String(decoding: data, as: UTF8.self))
+        } catch { issue = "草稿保存失败，" + error.localizedDescription }
+    }
+
+    public func resetDraft() {
+        guard let catalog else { return }
+        do {
+            // 防止清空草稿后重新载入 v2 的旧边框。
+            try catalog.savePreference(name: "frame", value: String(decoding: JSONEncoder().encode(BorderSpec.default), as: UTF8.self))
+            try catalog.savePreference(name: "overrides", value: "{}")
+            try catalog.clearStudioDraft()
+            restoring = true
+            pendingDraft?.cancel()
+            pendingDraft = nil
+            globalBorderSpec = .default
+            singleOverrides = [:]
+            isCollageMode = false
+            collageLayout = .grid
+            exportScope = .global
+            vertical = false
+            queueOrder = []
+            collageOrder = []
+            turns = [:]
+            layerEdits = [:]
+            output = StudioOutputSettings()
+            restoring = false
         } catch { issue = error.localizedDescription }
     }
     public var exportScope: ExportScope = .global
-    public var collageLayout: CollageLayout = .grid
-    public var vertical = false
+    public var collageLayout: CollageLayout = .grid { didSet { scheduleDraft() } }
+    public var vertical = false { didSet { scheduleDraft() } }
     public var collections: [Album] = []
     public var collectionID: Int64?
     public var issue: String?
@@ -89,9 +131,9 @@ public final class PikaStore {
         case .backdropStrip: return .backdropStrip
         }
     }
-    private var collageOrder: [String] = []
-    private var turns: [String: Int] = [:]
-    public var layerEdits: [Int: Layer] = [:]
+    private var collageOrder: [String] = [] { didSet { scheduleDraft() } }
+    private var turns: [String: Int] = [:] { didSet { scheduleDraft() } }
+    public var layerEdits: [Int: Layer] = [:] { didSet { scheduleDraft() } }
 
     public var collageAssets: [PhotoAsset] {
         let queued = queuedAssets
@@ -164,6 +206,7 @@ public final class PikaStore {
         do {
             guard let key = keys[photo.id], let db = catalog else { throw StudioIssue.missing }
             photo.restore(try db.saveEdits(id: key, edits: photo.nativeEdits))
+            if assets[index].queuedForExport != photo.queuedForExport { scheduleDraft() }
             assets[index] = photo
         } catch { issue = error.localizedDescription }
     }
@@ -278,7 +321,7 @@ public final class PikaStore {
             chooseCollection(collectionID)
         } catch { issue = error.localizedDescription }
     }
-    public var isCollageMode: Bool = false
+    public var isCollageMode: Bool = false { didSet { scheduleDraft() } }
 
     public let renderBridge: PikaRenderBridge
 
@@ -288,6 +331,7 @@ public final class PikaStore {
     ) {
         self.assets = assets
         self.renderBridge = renderBridge
+        defer { restoring = false }
         do {
             let db = try CatalogHandle(path: catalogPath)
             catalog = db
@@ -299,6 +343,21 @@ public final class PikaStore {
             collections = try db.collections()
             tags = try db.tags(asset: nil)
             presets = try db.listPresets()
+            if let text = try db.loadStudioDraft() {
+                let draft = try JSONDecoder().decode(StudioDraft.self, from: Data(text.utf8))
+                systemSource = draft.system
+                queueOrder = draft.queue
+                isCollageMode = draft.collage
+                collageLayout = draft.layout
+                vertical = draft.vertical
+                collageOrder = NSOrderedSet(array: draft.order).array as? [String] ?? []
+                turns = draft.turns.mapValues { max(0,$0 % 4) }
+                layerEdits = draft.layers.mapValues(\.layer)
+                globalBorderSpec = draft.frame
+                singleOverrides = draft.overrides
+                output = draft.output
+                return
+            }
             if let text = try db.preference(name: "frame") {
                 globalBorderSpec = try JSONDecoder().decode(BorderSpec.self, from: Data(text.utf8))
             }
@@ -311,7 +370,12 @@ public final class PikaStore {
     public var palette: PikaPalette { PikaPalette.forMode(themeMode) }
 
     public var queuedAssets: [PhotoAsset] {
-        sourceAssets.filter { $0.queuedForExport && $0.video != true }
+        let queued = sourceAssets.filter { $0.queuedForExport && $0.video != true }
+        guard !queueOrder.isEmpty else { return queued }
+        // 图库中即时保存的入队标记优先，草稿只恢复仍可访问的顺序。
+        var available = Dictionary(queued.map { ($0.id, $0) }, uniquingKeysWith: { first,_ in first })
+        let ordered = queueOrder.compactMap { available.removeValue(forKey: $0) }
+        return ordered + queued.filter { available[$0.id] != nil }
     }
 
     public var filteredAssets: [PhotoAsset] {

@@ -6,6 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import java.io.File
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
@@ -45,13 +47,19 @@ fun ExportStudioScreen(
     update: (Photo) -> Unit, gallery: () -> Unit
 ) {
     val c = Pika.current
+    var resetting by remember { mutableStateOf(false) }
+    if (resetting) AlertDialog(onDismissRequest = { resetting = false },
+        text = { Text("重置装裱和输出设置？将保留已选照片。") },
+        confirmButton = { TextButton({ state.resetDraft(); resetting = false }) { Text("重置草稿") } },
+        dismissButton = { TextButton({ resetting = false }) { Text("取消") } })
     var selected by remember { mutableStateOf("") }
-    var collage by remember { mutableStateOf(false) }
-    var kind by remember { mutableStateOf(CollageKind.GRID) }
+    val draft = state.draft
+    var collage by draft.collage
+    var kind by draft.kind
     val ids = originals.map { it.uri }
-    var order by remember(ids) { mutableStateOf(ids) }
-    val turns = remember(ids) { mutableStateMapOf<String,Int>() }
-    val edits = remember(ids) { mutableStateMapOf<Int,Layer>() }
+    val order = draft.order.value.filter { it in ids } + ids.filterNot { it in draft.order.value }
+    val turns = draft.turns
+    val edits = draft.layers
     val queue = if (!collage) originals else order.map { id ->
         var item = originals.first { it.uri == id }
         repeat(turns[id] ?: 0) { item = item.rotated() }
@@ -127,6 +135,7 @@ fun ExportStudioScreen(
                     Capsule("单图装裱", selected = !collage) { collage = false }
                     Capsule("拼图", selected = collage) { collage = true }
                 }
+                Capsule("重置草稿") { resetting = true }
                 stages.forEachIndexed { i, color ->
                     Box(Modifier.size(19.dp).clip(CircleShape).border(1.dp, if (stage==i) c.accent else c.elevated,CircleShape)
                         .padding(3.dp).background(color,CircleShape).semantics { contentDescription = "舞台底色 ${i+1}" }
@@ -136,7 +145,17 @@ fun ExportStudioScreen(
             Capsule("导出 ${queue.size}", primary = true) { output = true }
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(stages[stage]),contentAlignment = Alignment.Center) {
-                Artwork(if (collage) queue else listOf(photo),mat,kind.takeIf { collage },layers)
+                val index = queue.indexOf(photo)
+                val drag = if (layers == null) Modifier else Modifier.pointerInput(index,photo.uri) {
+                    detectDragGestures { change,delta ->
+                        change.consume()
+                        val span = (minOf(size.width,size.height) * 0.95).coerceAtLeast(1.0)
+                        val layer = edits[index] ?: layers[index]
+                        edits[index] = layer.copy(x = (layer.x + delta.x/span).coerceIn(0.0,1.0),
+                            y = (layer.y + delta.y/span).coerceIn(0.0,1.0))
+                    }
+                }
+                Artwork(if (collage) queue else listOf(photo),mat,kind.takeIf { collage },layers,drag)
                 Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     LazyRow(Modifier.weight(1f),horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         items(queue, key = { it.uri }) { item ->
@@ -152,7 +171,7 @@ fun ExportStudioScreen(
             val i = queue.indexOf(photo)
             fun move(to: Int) {
                 selected = photo.uri
-                order = order.toMutableList().apply { add(to, removeAt(i)) }
+                draft.order.value = order.toMutableList().apply { add(to, removeAt(i)) }
             }
             Rail {
                 Text("第 ${i+1} 格")
@@ -197,7 +216,7 @@ fun ExportStudioScreen(
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val cell = maxWidth/4
-                val x by animateDpAsState(cell * tab, spring(.74f), label = "工具栏")
+                val x by animateDpAsState(cell * tab, if (ReduceMotion.current) snap() else spring(.74f), label = "工具栏")
                 Row {
                     listOf("边框","信息条","水印","模板").forEachIndexed { i, name ->
                         Box(Modifier.width(cell).height(38.dp).clickable { tab=i },contentAlignment = Alignment.Center) {
@@ -313,7 +332,7 @@ fun ExportStudioScreen(
     }
     if (output) {
         if (collage && countIssue(kind,queue.size) != null) StudioSheet({ output = false }) { Text(countIssue(kind,queue.size).orEmpty()) }
-        else OutputSheet(queue,layers,kind.takeIf { collage }, { overrides[it.uri] ?: global.value }, { output = false; tab = 2 }) { output = false }
+        else OutputSheet(draft,queue,layers,kind.takeIf { collage }, { overrides[it.uri] ?: global.value }, { output = false; tab = 2 }) { output = false }
     }
 }
 
@@ -392,7 +411,7 @@ private fun FrameControls(mat: Mat, change: (Mat) -> Unit, body: () -> Unit) {
 }
 
 @Composable
-private fun Artwork(photos: List<Photo>, mat: Mat, layout: CollageKind?, layers: List<Layer>?) {
+private fun Artwork(photos: List<Photo>, mat: Mat, layout: CollageKind?, layers: List<Layer>?, drag: Modifier) {
     val context = LocalContext.current
     if (!CoreBridge.linked || countIssue(layout,photos.size) != null) {
         Text(countIssue(layout,photos.size) ?: "缺少 Rust 核心",color = Pika.current.secondary)
@@ -412,7 +431,7 @@ private fun Artwork(photos: List<Photo>, mat: Mat, layout: CollageKind?, layers:
     }
     val image = bitmap
     if (failure || image == null) Text(if (failure) "预览失败，请检查照片权限或尺寸" else "正在装裱…", color = Pika.current.secondary)
-    else Image(image.asImageBitmap(),"作品预览",Modifier.fillMaxWidth(.98f).fillMaxHeight().padding(top = 53.dp,bottom = 12.dp))
+    else Image(image.asImageBitmap(),"作品预览",Modifier.fillMaxWidth(.98f).fillMaxHeight().padding(top = 53.dp,bottom = 12.dp).then(drag))
 }
 
 @Composable
@@ -426,7 +445,7 @@ private fun CardSample(i: Int, active: Boolean, choose: () -> Unit) {
             if (i < 0) drawRoundRect(c.secondary,cornerRadius = CornerRadius(18.dp.toPx()),
                 style = Stroke(3f,pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f,7f))))
         }.clickable(onClick = choose),Arrangement.Center,Alignment.CenterHorizontally) {
-        if (i < 0) Icon(Icons.Outlined.GridView,null,Modifier.size(35.dp),c.secondary)
+        if (i < 0) Icon(Icons.Outlined.GridView,"全部边框",Modifier.size(35.dp),c.secondary)
         else Canvas(Modifier.size(39.dp,35.dp)) {
             val pad = if (i == 0) 0f else size.width*.11f
             val bottom = pad*when (i) { 2 -> 1.8f; 3 -> 2.4f; 5 -> 3f; else -> 1f }
@@ -450,29 +469,37 @@ fun StudioSheet(dismiss: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun OutputSheet(queue: List<Photo>, layers: List<Layer>?, layout: CollageKind?, mat: (Photo) -> Mat, editWatermark: () -> Unit, dismiss: () -> Unit) {
+private fun OutputSheet(draft: StudioDraft, queue: List<Photo>, layers: List<Layer>?, layout: CollageKind?, mat: (Photo) -> Mat, editWatermark: () -> Unit, dismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var edge by remember { mutableIntStateOf(2048) }
-    var format by remember { mutableStateOf(FileFormat.JPG) }
+    var edge by draft.edge
+    var format by draft.format
     val clean = layout == null && queue.all { p ->
         val item = mat(p)
         item.kind == FrameKind.NONE && !item.caption && item.png == null && item.watermark.isEmpty()
     }
-    var preserve by remember { mutableStateOf(true) }
-    var adobe by remember { mutableStateOf(false) }
+    var preserve by draft.preserve
+    var adobe by draft.adobe
     var clip by remember { mutableStateOf<android.net.Uri?>(null) }
     val pickMovie = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { clip = it }
-    var p3 by remember { mutableStateOf(false) }
-    var quality by remember { mutableFloatStateOf(92f) }
+    var p3 by draft.p3
+    var quality by draft.quality
+    LaunchedEffect(clean,layout) {
+        if ((!clean && format == FileFormat.TIFF16) || (layout != null && format == FileFormat.WEBP)) {
+            format = FileFormat.JPG
+            adobe = false
+        }
+        if (layout != null && edge == 0) edge = 2048
+    }
     var running by remember { mutableStateOf(false) }
     val items = remember { if (layout == null) queue.map { listOf(it) } else listOf(queue) }
+    val shared = remember { mutableStateMapOf<String,File>() }
     val completed = remember { mutableStateMapOf<String,Boolean>() }
     val failures = remember { mutableStateMapOf<String,String>() }
     val done = completed.size
     var token by remember { mutableStateOf<ExportToken?>(null) }
     var cancelled by remember { mutableStateOf(false) }
-    var template by remember { mutableStateOf("{name}-PikaFolio") }
+    var template by draft.template
     var status by remember { mutableStateOf("") }
     StudioSheet({ if (!running) dismiss() }) {
         Text("输出设置",fontSize = 21.sp)
@@ -531,10 +558,17 @@ private fun OutputSheet(queue: List<Photo>, layers: List<Layer>?, layout: Collag
         }
         if (running || done > 0) LinearProgressIndicator(progress = { done.toFloat()/items.size },modifier = Modifier.fillMaxWidth())
         if (status.isNotEmpty()) Text(status)
+        if (!running && done > 0) {
+            if (shared.size == done) Capsule("分享",Modifier.fillMaxWidth(),primary = true) {
+                runCatching {
+                    shareExports(context,items.mapNotNull { shared[it.first().uri] })
+                }.onFailure { status = "分享失败，请从系统相册分享已保存的副本" }
+            } else Text("临时副本不可用，请从系统相册分享")
+        }
         when {
             !CoreBridge.linked -> Text("缺少 Rust 动态库，请安装包含核心的构建。")
             running -> Capsule("停止 · 已保存 $done / ${items.size}") { cancelled = true; token?.cancel() }
-            done == items.size -> Capsule("完成",Modifier.fillMaxWidth(),primary = true,onClick = dismiss)
+            done == items.size -> Capsule("完成",Modifier.fillMaxWidth(),primary = false,onClick = dismiss)
             else -> Capsule(if (status.isEmpty()) "保存 ${items.size} 张副本" else "继续 / 重试未完成项",Modifier.fillMaxWidth(),primary = true) {
                 running = true
                 status = ""
@@ -548,8 +582,10 @@ private fun OutputSheet(queue: List<Photo>, layers: List<Layer>?, layout: Collag
                             if (completed.containsKey(p.uri)) continue
                             if (cancelled) break
                             try {
+                                var retained: File? = null
                                 CoreBridge.render(context,batch,mat(p),layout,edge,format,quality.roundToInt(),active,false,p3,preserve,adobe,clip,
-                                    layers,template,(index+1).toUInt())
+                                    layers,template,(index+1).toUInt()) { retained = it }
+                                retained?.let { shared[p.uri] = it }
                                 completed[p.uri] = true
                                 failures.remove(p.uri)
                             } catch (e: CancellationException) { throw e }

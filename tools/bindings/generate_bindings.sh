@@ -18,7 +18,7 @@ for lang in swift kotlin; do
 done
 # 防止链接到旧动态库后把过期契约复制进应用。
 for binding in "$out/swift/pika_core.swift" "$out/kotlin/uniffi/pika_core/pika_core.kt"; do
-  for symbol in CaptionLayout WatermarkStyle WatermarkPosition validateBodyPng diagnosticSummary nameTemplate QuickHistory groupBursts sendBatch receiveBatch batchRename listEquipment SavedPreset listPresets tagAssets FrameStyle validateWatermark displayP3 preserveExif QuickClient packMotionPhoto tagLivePhotoStill; do
+  for symbol in loadStudioDraft saveStudioDraft clearStudioDraft CaptionLayout WatermarkStyle WatermarkPosition validateBodyPng diagnosticSummary nameTemplate QuickHistory groupBursts sendBatch receiveBatch batchRename listEquipment SavedPreset listPresets tagAssets FrameStyle validateWatermark displayP3 preserveExif QuickClient packMotionPhoto tagLivePhotoStill; do
     grep -q "$symbol" "$binding" || { echo "绑定缺少 $symbol" >&2; exit 1; }
   done
 done

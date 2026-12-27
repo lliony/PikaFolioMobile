@@ -136,7 +136,8 @@ object CoreBridge {
     suspend fun render(context: Context, photos: List<Photo>, mat: Mat, layout: CollageKind?, edge: Int,
         format: FileFormat, quality: Int, token: ExportToken, preview: Boolean, displayP3: Boolean = false,
         preserveExif: Boolean = true, adobe: Boolean = false, movie: Uri? = null,
-        layers: List<Layer>? = null, nameTemplate: String? = null, sequence: UInt? = null): Bitmap? = withContext(Dispatchers.IO) {
+        layers: List<Layer>? = null, nameTemplate: String? = null, sequence: UInt? = null,
+        retain: ((File) -> Unit)? = null): Bitmap? = withContext(Dispatchers.IO) {
         check(linked)
         val dir = File(if (preview) context.cacheDir.resolve("previews") else context.cacheDir, UUID.randomUUID().toString())
         check(dir.mkdirs())
@@ -169,7 +170,13 @@ object CoreBridge {
                     packed
                 } else output
                 ensureActive()
-                publish(context,result,format,if (layout == null) output.name else "PikaFolio-${dir.name}.${format.name.lowercase()}")
+                val name = if (layout == null) output.name else "PikaFolio-${dir.name}.${format.name.lowercase()}"
+                publish(context,result,format,name)
+                if (retain != null) {
+                    val root = context.cacheDir.resolve("shared-exports")
+                    val share = root.resolve(dir.name).resolve(name)
+                    if (share.parentFile?.mkdirs() == true && result.renameTo(share)) retain(share)
+                }
                 null
             }
         } finally {

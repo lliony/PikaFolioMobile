@@ -5,7 +5,7 @@ use std::path::Path;
 
 mod extras;
 pub use extras::*;
-const CATALOG_VERSION: u32 = 2;
+const CATALOG_VERSION: u32 = 3;
 pub struct Catalog(Connection);
 #[derive(Default, Clone, Copy)]
 pub enum Sort {
@@ -79,7 +79,7 @@ impl Catalog {
  status TEXT NOT NULL CHECK(status IN ('success','failed','cancelled')),error TEXT,created_at INTEGER NOT NULL DEFAULT(unixepoch()));
  CREATE TRIGGER IF NOT EXISTS keep_recent AFTER INSERT ON quick_history BEGIN
  DELETE FROM quick_history WHERE id NOT IN (SELECT id FROM quick_history ORDER BY id DESC LIMIT 30); END;").map_err(db)?;
-        if version < CATALOG_VERSION {
+        if version < 2 {
             conn.execute_batch(
                 "ALTER TABLE assets ADD COLUMN dhash INTEGER;
              ALTER TABLE assets ADD COLUMN camera TEXT;
@@ -103,10 +103,34 @@ impl Catalog {
                     .map_err(db)?;
             }
         }
+        if version < 3 {
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS studio_draft(
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                draft TEXT NOT NULL CHECK(json_valid(draft) AND json_type(draft)='object'));",
+            )
+            .map_err(db)?;
+        }
         conn.pragma_update(None, "user_version", CATALOG_VERSION)
             .map_err(db)?;
         conn.execute_batch("COMMIT;").map_err(db)?;
         Ok(Self(conn))
+    }
+    pub fn load_studio_draft(&self) -> Result<Option<String>> {
+        self.0
+            .query_row("SELECT draft FROM studio_draft WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(db)
+    }
+    pub fn save_studio_draft(&self, draft: &str) -> Result<()> {
+        self.0.execute("INSERT INTO studio_draft(id,draft) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET draft=excluded.draft",[draft]).map_err(db)?;
+        Ok(())
+    }
+    pub fn clear_studio_draft(&self) -> Result<()> {
+        self.0.execute("DELETE FROM studio_draft", []).map_err(db)?;
+        Ok(())
     }
     /// 返回实际稳定 ID。拒绝用同一个 ID 绑定不同来源。
     pub fn upsert(&self, a: &Asset) -> Result<AssetId> {
@@ -603,6 +627,66 @@ mod extension_tests {
         assert_eq!(row.filename, names[0]);
         assert_eq!(row.dhash, Some(-123));
         assert_eq!(row.resource, a.resource);
+    }
+    #[test]
+    fn migrate_v2_preserves_library_and_draft_across_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v2");
+        let mut c = Catalog::open(&path).unwrap();
+        let id = c.upsert(&photo("old.jpg")).unwrap();
+        let tag = c.create_tag("山").unwrap();
+        c.tag_assets(tag, &[id], true).unwrap();
+        let album = c.create_collection("旅途").unwrap();
+        c.membership(album, id, true).unwrap();
+        c.save_preset("胶片", "{}").unwrap();
+        c.0.execute_batch("INSERT INTO quick_history(direction,peer,filename,bytes,status) VALUES('send','local','old.jpg',10,'success');
+        INSERT INTO preferences VALUES('frame','{}'); DROP TABLE studio_draft; PRAGMA user_version=2;
+        CREATE INDEX studio_draft ON assets(filename);").unwrap();
+        drop(c);
+        assert!(Catalog::open(&path).is_err());
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))
+                .unwrap(),
+            2
+        );
+        conn.execute_batch("DROP INDEX studio_draft").unwrap();
+        drop(conn);
+        let c = Catalog::open(&path).unwrap();
+        assert_eq!(
+            c.list(&Filter {
+                collection: Some(album),
+                tags: vec![tag],
+                ..Default::default()
+            })
+            .unwrap()[0]
+                .id,
+            id
+        );
+        assert_eq!(c.list_presets().unwrap()[0].1, "胶片");
+        assert_eq!(c.list_quick_history().unwrap()[0].filename, "old.jpg");
+        assert_eq!(
+            c.0.query_row("SELECT value FROM preferences WHERE key='frame'", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "{}"
+        );
+        assert_eq!(c.load_studio_draft().unwrap(), None);
+        c.save_studio_draft("{}").unwrap();
+        let draft = r#"{"collage":true,"queue":["a","b"]}"#;
+        c.save_studio_draft(draft).unwrap();
+        for bad in ["[]", "null", "{"] {
+            assert!(c.save_studio_draft(bad).is_err());
+        }
+        drop(c);
+        let c = Catalog::open(&path).unwrap();
+        assert_eq!(c.load_studio_draft().unwrap().as_deref(), Some(draft));
+        c.clear_studio_draft().unwrap();
+        drop(c);
+        assert_eq!(
+            Catalog::open(path).unwrap().load_studio_draft().unwrap(),
+            None
+        );
     }
     #[test]
     fn migrate_and_trim_history() {

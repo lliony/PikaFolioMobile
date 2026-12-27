@@ -6,6 +6,8 @@ import PikaNative
 
 struct NativePreview: View {
     let job: StudioTask
+    var edge: UInt32 = 1080
+    var loaded: ((CGSize) -> Void)?
     @State private var image: CGImage?
     @State private var fallback = false
     @State private var problem: String?
@@ -36,7 +38,7 @@ struct NativePreview: View {
                         let dir = PreviewCache.directory.appending(path: UUID().uuidString)
                         defer { try? FileManager.default.removeItem(at: dir) }
                         var missing = false
-                        let url = try job.render(into: dir, edge: 1080, png: true, token: token, preserveExif: false) { missing = true }
+                        let url = try job.render(into: dir, edge: edge, png: true, token: token, preserveExif: false) { missing = true }
                         // SwiftUI 可能延迟显示，清理临时目录前完成解码。
                         let data = try Data(contentsOf: url)
                         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -46,26 +48,23 @@ struct NativePreview: View {
                 } onCancel: { token.cancel() }
                 try Task.checkCancellation()
                 (image, fallback) = result
+                loaded?(CGSize(width: result.0.width, height: result.0.height))
             } catch { if !Task.isCancelled { problem = error.localizedDescription } }
         }
     }
 }
 
 struct StudioOutput: View {
+    @Bindable var store: PikaStore
+    @State private var sharing = false
     let jobs: [StudioTask]
     let palette: PikaPalette
     var editWatermark: () -> Void = {}
-    @State private var format = FileFormat.jpg
-    @State private var p3 = false
-    @State private var adobe = false
-    @State private var preserve = true
     @State private var pickVideo = false
     @State private var video: URL?
-    private var fileOutput: Bool { format == .webp || format == .tiff16 }
+    private var fileOutput: Bool { store.output.format == .webp || store.output.format == .tiff16 }
     @State private var files: [URL] = []
     @State private var directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    @State private var edge: UInt32 = 2048
-    @State private var template = "{name}-PikaFolio"
     @State private var completed: Set<String> = []
     @State private var failures: [String:String] = [:]
     @State private var active: ExportToken?
@@ -81,44 +80,44 @@ struct StudioOutput: View {
                     Group {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack {
-                                Button("小红书 · 2048px · P3") { edge = 2048; p3 = true; adobe = false }
-                                Button("微信 · 2560px · sRGB") { edge = 2560; p3 = false; adobe = false }
+                                Button("小红书 · 2048px · P3") { store.output.edge = 2048; store.output.p3 = true; store.output.adobe = false }
+                                Button("微信 · 2560px · sRGB") { store.output.edge = 2560; store.output.p3 = false; store.output.adobe = false }
                                 if jobs.first?.layout == nil {
-                                    Button("原画归档 · 原尺寸 · P3") { edge = 0; p3 = true; adobe = false }
+                                    Button("原画归档 · 原尺寸 · P3") { store.output.edge = 0; store.output.p3 = true; store.output.adobe = false }
                                 }
                             }.buttonStyle(.bordered).buttonBorderShape(.capsule).font(.caption)
                         }
                         if jobs.first?.layout == nil {
                             Text("命名模板 · 原名、拍摄日期、序号").font(.caption).foregroundStyle(palette.textSub)
-                            TextField("命名模板 · {name} {date} {index}", text: $template).textFieldStyle(.roundedBorder)
+                            TextField("命名模板 · {name} {date} {index}", text: $store.output.template).textFieldStyle(.roundedBorder)
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack {
                                     ForEach(["{name}-PikaFolio", "{date}-{index}", "{name}-{index}"], id: \.self) { pattern in
-                                        Button(pattern) { template = pattern }
+                                        Button(pattern) { store.output.template = pattern }
                                     }
                                 }.buttonStyle(.bordered).buttonBorderShape(.capsule).font(.caption)
                             }
                         }
-                        Picker("格式", selection: $format) {
-                            Text("JPG 92%").tag(FileFormat.jpg)
-                            Text("PNG").tag(FileFormat.png)
-                            if jobs.first?.layout == nil { Text("WebP").tag(FileFormat.webp) }
-                            if jobs.allSatisfy(\.isClean) { Text("16-bit TIFF").tag(FileFormat.tiff16) }
+                        Picker("格式", selection: $store.output.format) {
+                            Text("JPG 92%").tag(StudioOutputSettings.Format.jpg)
+                            Text("PNG").tag(StudioOutputSettings.Format.png)
+                            if jobs.first?.layout == nil { Text("WebP").tag(StudioOutputSettings.Format.webp) }
+                            if jobs.allSatisfy(\.isClean) { Text("16-bit TIFF").tag(StudioOutputSettings.Format.tiff16) }
                         }
-                        if format == .tiff16 { Toggle("Adobe RGB", isOn: $adobe) }
-                        if !adobe { Picker("色彩空间", selection: $p3) {
+                        if store.output.format == .tiff16 { Toggle("Adobe RGB", isOn: $store.output.adobe) }
+                        if !store.output.adobe { Picker("色彩空间", selection: $store.output.p3) {
                             Text("sRGB").tag(false)
                             Text("Display P3").tag(true)
                         } }
-                        if jobs.first?.layout == nil && format != .tiff16 {
-                            Toggle("保留 EXIF（可能含位置）", isOn: $preserve)
+                        if jobs.first?.layout == nil && store.output.format != .tiff16 {
+                            Toggle("保留 EXIF（可能含位置）", isOn: $store.output.preserve)
                         }
-                        if jobs.count == 1 && jobs.first?.layout == nil && format == .jpg {
+                        if jobs.count == 1 && jobs.first?.layout == nil && store.output.format == .jpg {
                             Button(video == nil ? "为实况照片选择配对视频" : "移除配对视频") {
                                 if video == nil { pickVideo = true } else { video = nil }
                             }
                         }
-                        Picker("长边（像素）", selection: $edge) {
+                        Picker("长边（像素）", selection: $store.output.edge) {
                             if jobs.first?.layout == nil { Text("原尺寸").tag(UInt32(0)) }
                             ForEach([UInt32(1080),2048,2560,4096], id: \.self) { value in Text(String(value)).tag(value) }
                         }
@@ -126,7 +125,7 @@ struct StudioOutput: View {
                     if jobs.first?.layout == nil && active == nil && completed.isEmpty {
                         Button("文字或 PNG 水印", action: editWatermark).buttonStyle(.bordered).buttonBorderShape(.capsule)
                     }
-                    Text(fileOutput ? "生成后请分享或存储到文件" : (preserve && jobs.first?.layout == nil ? "保留可用拍摄信息" : "新副本不保留 EXIF")).font(.caption).foregroundStyle(palette.textSub)
+                    Text(fileOutput ? "生成后请分享或存储到文件" : (store.output.preserve && jobs.first?.layout == nil ? "保留可用拍摄信息" : "新副本不保留 EXIF")).font(.caption).foregroundStyle(palette.textSub)
                 }
             }
             ProgressView(value: Double(completed.count), total: Double(max(1,jobs.count)))
@@ -141,7 +140,14 @@ struct StudioOutput: View {
                 }
             }
             .frame(maxHeight: 100)
-            if !files.isEmpty { ShareLink(items: files) { Label("分享或存储到文件", systemImage: "square.and.arrow.up") } }
+            if !files.isEmpty && active == nil {
+                #if os(iOS)
+                PikaPrimaryPillButton(title: "分享", systemImage: "square.and.arrow.up", palette: palette) { sharing = true }
+                    .sheet(isPresented: $sharing) { ShareSheet(files: files) }
+                #else
+                ShareLink(items: files) { Label("分享或存储到文件", systemImage: "square.and.arrow.up") }
+                #endif
+            }
             if let active {
                 Button(cancelled ? "正在停止…" : "停止") { cancelled = true; active.cancel(); operation?.cancel() }
             } else if completed.count == jobs.count {
@@ -159,7 +165,15 @@ struct StudioOutput: View {
         .preferredColorScheme(palette.mode == .dark ? .dark : .light)
         .padding(20).tint(palette.accent).foregroundStyle(palette.text)
         .background(palette.surface.ignoresSafeArea()).interactiveDismissDisabled(active != nil)
-        .onChange(of: format) { _, _ in adobe = false; video = nil }
+        .onAppear {
+            if (store.output.format == .tiff16 && !jobs.allSatisfy(\.isClean)) ||
+               (store.output.format == .webp && jobs.first?.layout != nil) {
+                store.output.format = .jpg
+                store.output.adobe = false
+            }
+            if jobs.first?.layout != nil && store.output.edge == 0 { store.output.edge = 2048 }
+        }
+        .onChange(of: store.output.format) { _, _ in store.output.adobe = false; video = nil }
         .fileImporter(isPresented: $pickVideo, allowedContentTypes: [.movie]) { result in
             if let url = try? result.get() { video = url }
         }
@@ -175,13 +189,13 @@ struct StudioOutput: View {
         }
         for (index, original) in jobs.enumerated() where !completed.contains(original.id) {
             var configured = original
-            configured.nameTemplate = template
+            configured.nameTemplate = store.output.template
             configured.sequence = UInt32(index + 1)
             let job = configured
             if cancelled { return }
             do {
                 if fileOutput {
-                    let destination = directory, size = edge, wide = p3, keep = preserve, useTiff = format == .tiff16, useAdobe = adobe
+                    let destination = directory, size = store.output.edge, wide = store.output.p3, keep = store.output.preserve, useTiff = store.output.format == .tiff16, useAdobe = store.output.adobe
                     let file = try await Task.detached {
                         try job.render(into: destination, edge: size, png: false, token: token, displayP3: wide, webp: !useTiff, preserveExif: keep, tiff: useTiff, adobe: useAdobe)
                     }.value
@@ -189,7 +203,8 @@ struct StudioOutput: View {
                 } else {
                     let access = video?.startAccessingSecurityScopedResource() ?? false
                     defer { if access { video?.stopAccessingSecurityScopedResource() } }
-                    try await job.publish(edge: edge, png: format == .png, token: token, displayP3: p3, preserveExif: preserve, liveVideo: video)
+                    let file = try await job.publish(into: directory, edge: store.output.edge, png: store.output.format == .png, token: token, displayP3: store.output.p3, preserveExif: store.output.preserve, liveVideo: video)
+                    files.append(file)
                 }
                 completed.insert(job.id)
                 failures.removeValue(forKey: job.id)
@@ -197,3 +212,13 @@ struct StudioOutput: View {
         }
     }
 }
+
+#if os(iOS)
+private struct ShareSheet: UIViewControllerRepresentable {
+    let files: [URL]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: files, applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+#endif

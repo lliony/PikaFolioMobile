@@ -4,6 +4,7 @@ import PikaNative
 import PikaFolioCore
 
 public struct GalleryView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: PikaStore
     @State private var renaming = false
     @State private var removing = false
@@ -46,7 +47,7 @@ public struct GalleryView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.78), value: store.isMultiSelect)
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.78), value: store.isMultiSelect)
         .task(id: store.assets.count) { await store.indexLocalPhotos() }
         .onChange(of: visible.map(\.id)) { _, ids in store.selectedBatchIds.formIntersection(ids) }
         .alert("模板重命名", isPresented: $renaming) {
@@ -276,6 +277,7 @@ public struct GalleryView: View {
                             )
                     }
                     .buttonStyle(PikaScaleButtonStyle())
+                    .accessibilityLabel(item.queuedForExport ? "移出导出队列" : "加入导出队列")
                     }
                     Spacer()
 

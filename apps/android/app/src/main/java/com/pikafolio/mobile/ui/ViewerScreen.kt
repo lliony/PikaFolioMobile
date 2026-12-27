@@ -46,7 +46,7 @@ fun rememberPhoto(photo: Photo): State<Result<Bitmap>?> {
     val context = LocalContext.current
     return key(photo.uri, photo.rotation, photo.crop) {
         produceState<Result<Bitmap>?>(null) {
-            value = try { Result.success(CoreBridge.bitmap(context, photo, 2560)) }
+            value = try { Result.success(CoreBridge.bitmap(context, photo, 0)) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { Result.failure(e) }
         }
@@ -87,37 +87,72 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, quick: 
             var pan by remember { mutableStateOf(Offset.Zero) }
             var original by remember { mutableStateOf(false) }
             var held by remember { mutableStateOf(false) }
-            var focus by remember { mutableFloatStateOf(2f) }
+            var focus by remember { mutableFloatStateOf(1f) }
+            var viewport by remember { mutableStateOf(IntSize.Zero) }
+            var touching by remember { mutableStateOf(false) }
+            val reduced = ReduceMotion.current
+            fun bounded(point: Offset): Offset {
+                if (bitmap == null) return Offset.Zero
+                val x = max(0f,(bitmap.width * scale / focus - viewport.width)/2f)
+                val y = max(0f,(bitmap.height * scale / focus - viewport.height)/2f)
+                return Offset(point.x.coerceIn(-x,x),point.y.coerceIn(-y,y))
+            }
+            val offset by androidx.compose.animation.core.animateOffsetAsState(pan,
+                if (touching || reduced) snap() else spring(.85f), label = "查焦回弹")
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()
                 .onSizeChanged { s ->
-                    if (bitmap != null && s.width > 0 && s.height > 0) focus = max(bitmap.width/s.width.toFloat(), bitmap.height/s.height.toFloat()).coerceIn(.05f,8f)
+                    viewport = s
+                    if (bitmap != null && s.width > 0 && s.height > 0) {
+                        focus = max(bitmap.width/s.width.toFloat(), bitmap.height/s.height.toFloat())
+                        pan = bounded(pan)
+                    }
                 }
                 .pointerInput(bitmap) {
                     detectTapGestures(onDoubleTap = {
                         scale = if (scale != 1f) 1f else focus
-                        pan = Offset.Zero
+                        pan = bounded((Offset(size.width/2f,size.height/2f)-it)*(scale-1f))
                     }, onTap = { if (!held) immersive = !immersive }, onPress = {
                         held = false
                         try {
-                            if (withTimeoutOrNull(220L) { tryAwaitRelease() } == null) {
+                            if (scale == 1f && withTimeoutOrNull(220L) { tryAwaitRelease() } == null) {
                                 held = true
                                 original = true
                                 tryAwaitRelease()
                             }
                         } finally { original = false }
                     })
-                }.pointerInput(Unit) {
-                    detectTransformGestures { _, delta, zoom, _ ->
-                        scale = (scale * zoom).coerceIn(1f,8f)
-                        val x = size.width * (scale-1)/2
-                        val y = size.height * (scale-1)/2
-                        pan = Offset((pan.x+delta.x).coerceIn(-x,x), (pan.y+delta.y).coerceIn(-y,y))
+                }.pointerInput(bitmap,reduced) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var travel = Offset.Zero
+                        do {
+                            val event = awaitPointerEvent()
+                            val delta = event.calculatePan()
+                            val zoom = event.calculateZoom()
+                            travel += delta
+                            if (touching || zoom != 1f || travel.getDistance() > viewConfiguration.touchSlop) {
+                                touching = true
+                                original = false
+                                val old = scale
+                                scale = (old*zoom).coerceIn(minOf(1f,focus),max(8f,focus))
+                                val center = event.calculateCentroid(useCurrent = false)
+                                if (center != Offset.Unspecified) {
+                                    val anchor = center - Offset(size.width/2f,size.height/2f)
+                                    val proposed = anchor + (pan-anchor)*(scale/old) + delta
+                                    val limit = bounded(proposed)
+                                    pan = if (reduced) limit else limit + (proposed-limit)*.25f
+                                }
+                                event.changes.forEach { it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                        touching = false
+                        pan = bounded(pan)
                     }
                 }, contentAlignment = Alignment.Center) {
                 if (bitmap == null) Text(if (result == null) "载入中…" else "照片不可用，请检查授权", color = c.secondary)
                 else {
                     Box(Modifier.fillMaxSize().graphicsLayer {
-                        scaleX = scale; scaleY = scale; translationX = pan.x; translationY = pan.y
+                        scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
                     }, contentAlignment = Alignment.Center) {
                         Image(bitmap.asImageBitmap(), p.name, Modifier.fillMaxSize())
                         if (compare || original) AsyncImage(p.uri, "原图", Modifier.fillMaxSize().then(if (original) Modifier.background(c.stage) else Modifier).drawWithContent {
@@ -168,7 +203,7 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, quick: 
                         else -> info = !info
                     }
                 }, Modifier.size(40.dp).background(c.surface,CircleShape).border(1.dp,if (active) tint else c.elevated,CircleShape)) {
-                    Icon(icon,listOf("留旗","弃旗","旋转","居中裁切","A|B 对比","EXIF")[i], Modifier.size(19.dp), if (active) tint else c.text)
+                    Icon(icon,listOf("留旗","弃旗","旋转","居中裁切","照片对比","拍摄信息")[i], Modifier.size(19.dp), if (active) tint else c.text)
                 }
             }
         }

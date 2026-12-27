@@ -177,19 +177,17 @@ fn write(
     cancel.check()?;
     let profile = if opts.color_space == ColorSpace::DisplayP3 {
         let p3 = moxcms::ColorProfile::new_display_p3();
-        let err = |e: moxcms::CmsError| PikaError::Encode(e.to_string());
-        let trans = moxcms::ColorProfile::new_srgb()
-            .create_transform_8bit(
-                moxcms::Layout::Rgba,
-                &p3,
-                moxcms::Layout::Rgba,
-                Default::default(),
-            )
-            .map_err(err)?;
-        let mut row = vec![0; img.width() as usize * 4];
-        for pixels in img.chunks_exact_mut(row.len()) {
-            row.copy_from_slice(pixels);
-            trans.transform(&row, pixels).map_err(err)?;
+        for row in img.rows_mut() {
+            cancel.check()?;
+            for pixel in row {
+                let [r, g, b, a] = pixel.0;
+                let [r, g, b] = pika_render::convert_srgb(
+                    [r, g, b].map(|v| f64::from(v) / 255.),
+                    opts.color_space,
+                )
+                .map(|v| (v * 255.).round() as u8);
+                pixel.0 = [r, g, b, a];
+            }
         }
         Some(profile_bytes(p3)?)
     } else {

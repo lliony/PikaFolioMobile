@@ -22,6 +22,7 @@ import com.pikafolio.mobile.media.*
 import com.pikafolio.mobile.theme.*
 import com.pikafolio.mobile.ffi.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -87,6 +88,28 @@ class StudioState : ViewModel() {
     }
     val received = mutableStateMapOf<String,Photo>()
     val edits = mutableStateMapOf<String, Photo>()
+    var draft by mutableStateOf(StudioDraft())
+
+    fun saveDraft() = change { db ->
+        val json = draft.encode(global.value,overrides)
+        if (json != draft.lastSaved) {
+            db.saveStudioDraft(json)
+            draft.lastSaved = json
+        }
+    }
+
+    fun resetDraft() = change { db ->
+        db.savePreference("frames", org.json.JSONObject().put("global", Mat().encode()).put("items", org.json.JSONObject()).toString())
+        db.clearStudioDraft()
+        global.value = Mat()
+        overrides.clear()
+        val next = StudioDraft()
+        next.device = draft.device
+        next.queue = draft.queue
+        next.lastSaved = next.encode(global.value,overrides)
+        draft = next
+    }
+
     val global = mutableStateOf(Mat())
     val overrides = mutableStateMapOf<String, Mat>()
 }
@@ -95,7 +118,7 @@ class StudioState : ViewModel() {
 fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
     val context = LocalContext.current
     val repo = remember(context) { MediaStoreRepository(context) }
-    var device by rememberSaveable { mutableStateOf(false) }
+    var device by state.draft::device
     var refresh by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf("") }
     var source by remember { mutableStateOf(emptyList<Photo>()) }
@@ -107,13 +130,28 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
     LifecycleResumeEffect(Unit) {
         refresh++
-        onPauseOrDispose { }
+        onPauseOrDispose { state.saveDraft() }
+    }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+            context.cacheDir.resolve("shared-exports").listFiles()?.filter { it.lastModified() < cutoff }
+                ?.forEach { it.deleteRecursively() }
+        }
     }
     LaunchedEffect(device, refresh) {
         if (state.catalog == null && CoreBridge.linked) {
             try {
                 val db = withContext(Dispatchers.IO) { CatalogHandle(context.filesDir.resolve("pika.sqlite").path) }
-                val (base,items) = db.loadFrames()
+                val json = db.loadStudioDraft()
+                val restored = StudioDraft()
+                val (base,items) = try {
+                    if (json != null) restored.restore(org.json.JSONObject(json))
+                    db.loadFrames(json)
+                } catch (_: Exception) {
+                    state.error = "上次草稿无法读取，请重置草稿"
+                    db.loadFrames(null)
+                }
                 global.value = base
                 overrides.putAll(items)
                 val received = withContext(Dispatchers.IO) {
@@ -121,6 +159,7 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
                         .filter { it.isFile && !it.name.startsWith(".") && db.preference("removed:" + it.name) == null }.map { db.importPhoto(context,receivedPhoto(it)) }
                 }
                 state.received.putAll(received.associateBy { it.uri })
+                if (state.error.isEmpty()) state.draft = restored
                 state.catalog = db
                 state.filter = db.preference("filter")?.toIntOrNull() ?: 0
                 state.albums = db.collections()
@@ -134,7 +173,7 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
             val db = state.catalog ?: return@withContext rows
             rows.map { ensureActive(); db.importPhoto(context,it) }
         }
-        if (!device) {
+        if (!state.draft.device) {
             source = try { restore(samples()) } catch (e: CancellationException) { throw e }
             catch (_: Exception) { state.error = "读取画册失败"; emptyList() }
             message = ""
@@ -152,16 +191,19 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
             catch (_: Exception) { source = emptyList(); message = "读取失败，请重新授权或重试" }
         }
     }
-    LaunchedEffect(state.catalog) {
-        val db = state.catalog ?: return@LaunchedEffect
-        snapshotFlow { global.value to overrides.toMap() }.collect { (base,items) ->
-            try { withContext(Dispatchers.IO) { db.saveFrames(base,items) } }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { state.error = "边框设置保存失败" }
+    val photos = (state.received.values.toList() + source).map { edits[it.uri] ?: it }
+    val available = photos.filter { it.queued && it.kind != "video" }.associateBy { it.uri }.toMutableMap()
+    val queue = state.draft.queue.mapNotNull { available.remove(it) } + available.values
+    LaunchedEffect(state.catalog,source,queue) {
+        if (source.isNotEmpty()) state.draft.queue = queue.map { it.uri }
+    }
+    LaunchedEffect(state.catalog,state.draft) {
+        if (state.catalog == null) return@LaunchedEffect
+        snapshotFlow { state.draft.encode(global.value,overrides) }.collectLatest {
+            delay(300)
+            state.saveDraft()
         }
     }
-    val photos = (state.received.values.toList() + source).map { edits[it.uri] ?: it }
-    val queue = photos.filter { it.queued && it.kind != "video" }
     val update: (Photo) -> Unit = { photo ->
         if (state.catalog == null) edits[photo.uri] = photo
         else state.change {
@@ -193,7 +235,7 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
         }
         Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp)
             .shadow(10.dp, Pill).background(c.surface).padding(5.dp)) {
-            val x by animateDpAsState(if (studio) 112.dp else 0.dp, spring(.74f), label = "导航")
+            val x by animateDpAsState(if (studio) 112.dp else 0.dp, if (ReduceMotion.current) snap() else spring(.74f), label = "导航")
             Box(Modifier.offset(x = x).size(112.dp, 46.dp).background(c.accent.copy(.12f), Pill))
             Row {
                 listOf("图库", "导出").forEachIndexed { index, label ->

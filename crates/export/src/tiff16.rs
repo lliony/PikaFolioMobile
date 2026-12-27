@@ -1,5 +1,5 @@
 use super::*;
-use moxcms::{ColorProfile, Layout};
+use moxcms::ColorProfile;
 use tiff::{
     encoder::{colortype::RGB16, TiffEncoder},
     tags::Tag,
@@ -25,16 +25,16 @@ pub(super) fn save(
         ColorSpace::DisplayP3 => ColorProfile::new_display_p3(),
         ColorSpace::AdobeRgb => ColorProfile::new_adobe_rgb(),
     };
-    let cms = |e: moxcms::CmsError| PikaError::Encode(e.to_string());
     if opts.color_space != ColorSpace::Srgb {
-        let transform = ColorProfile::new_srgb()
-            .create_transform_16bit(Layout::Rgb, &profile, Layout::Rgb, Default::default())
-            .map_err(cms)?;
-        let mut buf = vec![0; w as usize * 3];
-        for row in rgb.chunks_exact_mut(buf.len()) {
+        for row in rgb.rows_mut() {
             token.check()?;
-            buf.copy_from_slice(row);
-            transform.transform(&buf, row).map_err(cms)?;
+            for pixel in row {
+                pixel.0 = pika_render::convert_srgb(
+                    pixel.0.map(|v| f64::from(v) / 65535.),
+                    opts.color_space,
+                )
+                .map(|v| (v * 65535.).round() as u16);
+            }
         }
     }
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;

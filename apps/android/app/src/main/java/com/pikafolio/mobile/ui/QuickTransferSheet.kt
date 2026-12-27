@@ -138,6 +138,7 @@ fun QuickTransferSheet(state: StudioState, dismiss: () -> Unit) {
             else Column(Modifier.verticalScroll(rememberScrollState()),Arrangement.spacedBy(10.dp)) {
                 when (tab) {
                     0 -> if (session == null) {
+                        NearbyDesktops { address = it; pin = "" }
                         OutlinedTextField(address,{ address = it },label = { Text("桌面地址或二维码链接") },singleLine = true)
                         OutlinedTextField(pin,{ pin = it },label = { Text("PIN · 二维码链接可留空") },
                             singleLine = true,visualTransformation = PasswordVisualTransformation())

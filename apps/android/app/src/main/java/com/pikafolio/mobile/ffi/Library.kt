@@ -73,14 +73,8 @@ fun Mat.encode() = org.json.JSONObject().apply {
     put("recipe",recipe.name)
 }
 
-fun CatalogHandle.saveFrames(global: Mat, overrides: Map<String,Mat>) {
-    val items = org.json.JSONObject()
-    overrides.forEach { (key,value) -> items.put(key,value.encode()) }
-    savePreference("frames",org.json.JSONObject().put("global",global.encode()).put("items",items).toString())
-}
-
-fun CatalogHandle.loadFrames(): Pair<Mat,Map<String,Mat>> {
-    val json = preference("frames") ?: return Mat() to emptyMap()
+fun CatalogHandle.loadFrames(draft: String?): Pair<Mat,Map<String,Mat>> {
+    val json = draft ?: preference("frames") ?: return Mat() to emptyMap()
     val data = org.json.JSONObject(json)
     val items = data.getJSONObject("items")
     return readFrame(data.getJSONObject("global")) to items.keys().asSequence().associateWith { readFrame(items.getJSONObject(it)) }

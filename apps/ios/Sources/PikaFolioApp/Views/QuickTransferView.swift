@@ -69,6 +69,7 @@ struct QuickTransferView: View {
                 items = []; selected = []; store.failedDownloads = []; store.failedUploads = []; message = ""
             }
         } else {
+            NearbyDesktops { address = $0; pin = "" }
             Text("打开桌面端快传，扫码或输入地址与 PIN。").font(.subheadline)
             TextField("桌面地址或二维码链接", text: $address).autocorrectionDisabled()
             SecureField("PIN · 扫码时留空", text: $pin)

@@ -89,6 +89,32 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: original), Data([1,2,3]))
     }
 
+    @MainActor func testStudioDraftReopenAndReset() async throws {
+        let path = try temp().appending(path: "draft.sqlite").path
+        let store = PikaStore(catalogPath: path)
+        let id = store.assets[0].id
+        store.isCollageMode = true
+        store.collageLayout = .freeform
+        store.swapCells(0,1)
+        store.rotateCell(id)
+        store.layerEdits[1] = Layer(x: 0.3,y: 0.8,scale: 0.4,degrees: 12)
+        store.output.format = .png
+        store.output.p3 = true
+        store.output.template = "{date}-{index}"
+        try await Task.sleep(for: .milliseconds(600))
+        let again = PikaStore(catalogPath: path)
+        XCTAssertTrue(again.isCollageMode)
+        XCTAssertEqual(again.layout, .freeform)
+        XCTAssertEqual(again.collageAssets, store.collageAssets)
+        XCTAssertEqual(again.layer(1).degrees, 12)
+        XCTAssertEqual(again.output, store.output)
+        again.output.edge = 4096
+        again.resetDraft()
+        again.flushDraft()
+        XCTAssertNil(try again.catalog?.loadStudioDraft())
+        XCTAssertFalse(PikaStore(catalogPath: path).isCollageMode)
+    }
+
     func testStoredSelectionAndCollection() throws {
         let db = try temp().appending(path: "pika.db").path
         let store = PikaStore(catalogPath: db)
@@ -104,6 +130,7 @@ final class NativeTests: XCTestCase {
         store.selectedBatchIds = [id]
         store.createCollection("山")
         XCTAssertNil(store.issue)
+        store.flushDraft()
         let again = PikaStore(catalogPath: db)
         XCTAssertEqual(again.globalBorderSpec.type, .solid)
         XCTAssertEqual(again.borderSpec(for: id).type, .poster)
@@ -130,6 +157,7 @@ final class NativeTests: XCTestCase {
         spec.zoom = 1.5
         spec.captionText = "中文摄影"
         store.globalBorderSpec = spec
+        store.flushDraft()
         let saved = PikaStore(catalogPath: db).globalBorderSpec
         XCTAssertEqual(saved, spec)
         let style = try XCTUnwrap(photo.job(saved).style)

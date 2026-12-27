@@ -223,6 +223,15 @@ impl CatalogHandle {
         let keys = ids.iter().map(|s| key(s)).collect::<Api<Vec<_>>>()?;
         Ok(self.lock()?.tag_assets(tag, &keys, include)?)
     }
+    pub fn load_studio_draft(&self) -> Api<Option<String>> {
+        Ok(self.lock()?.load_studio_draft()?)
+    }
+    pub fn save_studio_draft(&self, draft: String) -> Api<()> {
+        Ok(self.lock()?.save_studio_draft(&draft)?)
+    }
+    pub fn clear_studio_draft(&self) -> Api<()> {
+        Ok(self.lock()?.clear_studio_draft()?)
+    }
     pub fn save_preset(&self, name: String, spec: String) -> Api<i64> {
         Ok(self.lock()?.save_preset(&name, &spec)?)
     }

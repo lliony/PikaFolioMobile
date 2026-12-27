@@ -30,6 +30,7 @@ private val obsidian = Palette(
     Color(0xFF101112), Color(0xFFF3F1ED), Color(0xFFA6A29B), Color(0xFFDDBD8B),
     Color(0xFF141516), Color(0xFF6CD3A1), Color(0xFFFF817A)
 )
+val ReduceMotion = staticCompositionLocalOf { false }
 val Pika = staticCompositionLocalOf { paper }
 val Pill = RoundedCornerShape(999.dp)
 val SheetShape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
@@ -42,7 +43,12 @@ fun PikaTheme(dark: Boolean, content: @Composable () -> Unit) {
         primary = c.accent, onPrimary = c.onAccent, surfaceContainerLow = c.surface,
         onSurfaceVariant = c.secondary, surfaceVariant = c.subtle, outlineVariant = c.elevated
     )
-    CompositionLocalProvider(Pika provides c) { MaterialTheme(colorScheme = scheme, content = content) }
+    var reduced by remember { mutableStateOf(!android.animation.ValueAnimator.areAnimatorsEnabled()) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
+        onPauseOrDispose {}
+    }
+    CompositionLocalProvider(Pika provides c, ReduceMotion provides reduced) { MaterialTheme(colorScheme = scheme, content = content) }
 }
 
 @Composable
@@ -53,10 +59,10 @@ fun Capsule(
     val c = Pika.current
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .93f else 1f, spring(.74f), label = "按压")
+    val scale by animateFloatAsState(if (pressed && !ReduceMotion.current) .93f else 1f, if (ReduceMotion.current) snap() else spring(.74f), label = "按压")
     val feedback = LocalHapticFeedback.current
     val base = when { primary -> c.accent; selected -> c.accent.copy(alpha = .13f); else -> c.surface }
-    val sheen = if (primary) rememberInfiniteTransition(label="丝光").animateFloat(
+    val sheen = if (primary && !ReduceMotion.current) rememberInfiniteTransition(label="丝光").animateFloat(
         -1f, 5f, infiniteRepeatable(tween(5200, easing = LinearEasing)), label="高光"
     ) else null
     Box(modifier.heightIn(min = 32.dp).graphicsLayer { scaleX = scale; scaleY = scale }

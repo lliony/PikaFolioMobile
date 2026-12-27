@@ -3,6 +3,7 @@ import AVKit
 import PikaFolioCore
 
 public struct ViewerView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: PikaStore
     @State private var currentId: String
     @State private var isZoomed = false
@@ -85,7 +86,7 @@ public struct ViewerView: View {
             ZStack {
                 if playing || asset.video == true {
                     MovieStage(asset: asset).id(asset.id)
-                } else if original {
+                } else if original && !isZoomed {
                     PhotoArtPlaceholder(asset: asset,fill: false)
                 } else if showAB, let other = store.sourceAssets.first(where: { $0.id != asset.id }) {
                     HStack(spacing: 2) {
@@ -93,9 +94,8 @@ public struct ViewerView: View {
                         PhotoArtPlaceholder(asset: other)
                     }
                 } else {
-                    NativePreview(job: StudioTask(assets: [asset],
-                        border: BorderSpec(type: .none, marginMm: 0, showCaption: false, showWatermark: false), layout: nil))
-                        .scaleEffect(isZoomed ? 1.75 : 1.0)
+                    FocusPreview(asset: asset, zoomed: $isZoomed)
+                        .id("\(asset.id)-\(asset.rotationDeg)-\(asset.crop)")
                 }
 
                 if asset.crop != .full && !showAB && !isZoomed && !original && !immersive && !playing {
@@ -115,15 +115,9 @@ public struct ViewerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .padding(.horizontal, 8)
-            .onTapGesture(count: 2) {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
-                    isZoomed.toggle()
-                }
-            }
-
             .contentShape(Rectangle())
             .onTapGesture {
-                if !playing && asset.video != true && !original { withAnimation(.easeInOut(duration: 0.22)) { immersive.toggle() } }
+                if !playing && asset.video != true && !original { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { immersive.toggle() } }
             }
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.22)
                 .sequenced(before: DragGesture(minimumDistance: 0))
@@ -173,6 +167,7 @@ public struct ViewerView: View {
                                 .foregroundStyle(star <= asset.rating ? accent : .white.opacity(0.35))
                         }
                         .buttonStyle(PikaScaleButtonStyle())
+                        .accessibilityLabel("评分 \(star) 星")
                     }
                 }
                 .padding(.horizontal, 10)
@@ -182,9 +177,9 @@ public struct ViewerView: View {
                 Spacer()
 
                 HStack(spacing: 6) {
-                    circleTool("flag", active: asset.flag == .picked, tint: Color(hex: 0x6CD3A1)) { store.setFlag(.picked, for: asset.id) }
-                    circleTool("xmark", active: asset.flag == .rejected, tint: Color(hex: 0xFF817A)) { store.setFlag(.rejected, for: asset.id) }
-                    circleTool("rotate.right", active: asset.rotationDeg != 0, tint: accent) { store.rotateCW90(for: asset.id) }
+                    circleTool("flag", "留旗", active: asset.flag == .picked, tint: Color(hex: 0x6CD3A1)) { store.setFlag(.picked, for: asset.id) }
+                    circleTool("xmark", "弃旗", active: asset.flag == .rejected, tint: Color(hex: 0xFF817A)) { store.setFlag(.rejected, for: asset.id) }
+                    circleTool("rotate.right", "顺时针旋转九十度", active: asset.rotationDeg != 0, tint: accent) { store.rotateCW90(for: asset.id) }
                     Menu {
                         CropChoices(store: store, photo: asset)
                     } label: {
@@ -192,8 +187,8 @@ public struct ViewerView: View {
                             .foregroundStyle(asset.crop != .full ? accent : .white)
                             .background(.white.opacity(0.1), in: Circle())
                     }.accessibilityLabel("裁切 · " + asset.cropLabel)
-                    circleTool("rectangle.split.2x1", active: showAB, tint: accent) { showAB.toggle() }
-                    circleTool("info.circle", active: showExif, tint: accent) { showExif.toggle() }
+                    circleTool("rectangle.split.2x1", "照片对比", active: showAB, tint: accent) { showAB.toggle() }
+                    circleTool("info.circle", "拍摄信息", active: showExif, tint: accent) { showExif.toggle() }
                 }
             }
             .padding(.horizontal, 12)
@@ -224,7 +219,7 @@ public struct ViewerView: View {
         .background(Color(hex: 0x101112).ignoresSafeArea())
     }
 
-    private func circleTool(_ icon: String, active: Bool, tint: Color, action: @escaping () -> Void) -> some View {
+    private func circleTool(_ icon: String, _ label: String, active: Bool, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 13, weight: .medium))
@@ -237,6 +232,8 @@ public struct ViewerView: View {
                 )
         }
         .buttonStyle(PikaScaleButtonStyle())
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -267,5 +264,74 @@ private struct MovieStage: View {
             player = nil
             if let file { try? FileManager.default.removeItem(at: file) }
         }
+    }
+}
+
+private struct FocusPreview: View {
+    let asset: PhotoAsset
+    @Binding var zoomed: Bool
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var pixels = CGSize.zero
+    @State private var scale = 1.0
+    @State private var pan = CGSize.zero
+    @State private var startScale: CGFloat?
+    @State private var startPan: CGSize?
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            let ratio = max(pixels.width/max(1,size.width), pixels.height/max(1,size.height))
+            let focus = ratio > 0 ? ratio / displayScale : 1
+            let fit = CGSize(width: pixels.width/max(0.001,ratio), height: pixels.height/max(0.001,ratio))
+            NativePreview(job: StudioTask(assets: [asset],
+                border: BorderSpec(type: .none, marginMm: 0, showCaption: false, showWatermark: false), layout: nil),
+                edge: 0, loaded: { pixels = $0 })
+                .frame(width: size.width,height: size.height)
+                .scaleEffect(scale)
+                .offset(pan)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { point in
+                    withAnimation(reduced ? nil : .spring(duration: 0.28)) {
+                        scale = scale == 1 ? focus : 1
+                        pan = bound(CGSize(width: (size.width/2-point.x)*(scale-1),
+                                           height: (size.height/2-point.y)*(scale-1)), fit, size)
+                    }
+                }
+                .gesture(MagnifyGesture().onChanged { value in
+                    let start = startScale ?? scale
+                    startScale = start
+                    scale = min(max(8,focus),max(min(1,focus),start * value.magnification))
+                }.onEnded { _ in
+                    startScale = nil
+                    settle(fit,size)
+                })
+                .simultaneousGesture(DragGesture().onChanged { value in
+                    guard scale > 1 else { return }
+                    let start = startPan ?? pan
+                    startPan = start
+                    let proposed = CGSize(width: start.width + value.translation.width,
+                                          height: start.height + value.translation.height)
+                    let limit = bound(proposed,fit,size)
+                    pan = reduced ? limit : CGSize(width: limit.width + (proposed.width-limit.width)*0.2,
+                                                   height: limit.height + (proposed.height-limit.height)*0.2)
+                }.onEnded { _ in
+                    startPan = nil
+                    settle(fit,size)
+                })
+                .onChange(of: scale) { _, value in zoomed = value != 1 }
+                .onChange(of: size) { _, _ in settle(fit,size) }
+                .onAppear { zoomed = false }
+        }
+    }
+
+    private func bound(_ value: CGSize, _ fit: CGSize, _ size: CGSize) -> CGSize {
+        let x = max(0,(fit.width*scale-size.width)/2)
+        let y = max(0,(fit.height*scale-size.height)/2)
+        return CGSize(width: min(x,max(-x,value.width)),height: min(y,max(-y,value.height)))
+    }
+
+    private func settle(_ fit: CGSize, _ size: CGSize) {
+        withAnimation(reduced ? nil : .spring(duration: 0.25)) { pan = bound(pan,fit,size) }
     }
 }

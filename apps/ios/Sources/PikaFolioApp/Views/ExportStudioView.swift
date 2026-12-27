@@ -12,6 +12,7 @@ private enum ExportControlTab: String, CaseIterable, Identifiable {
 }
 
 public struct ExportStudioView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: PikaStore
     @State private var activeTab: ExportControlTab = .frame
     @State private var activeIndex: Int = 0
@@ -21,8 +22,10 @@ public struct ExportStudioView: View {
     @State private var importingMark = false
     @State private var bodyImport = false
     @State private var axis = 0
+    @State private var dragStart: Layer?
     @State private var layerAxis = 0
     @State private var showPosition = false
+    @State private var reset = false
     @State private var showExportSheet = false
     public init(store: PikaStore) {
         self.store = store
@@ -60,9 +63,18 @@ public struct ExportStudioView: View {
                             .frame(width: 14, height: 14)
                             .overlay(Circle().strokeBorder(stageTone == idx ? p.accent : p.hairline, lineWidth: stageTone == idx ? 2 : 1))
                             .onTapGesture { stageTone = idx }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityLabel(["米色舞台","白色舞台","深色舞台"][idx])
                     }
                 }
 
+                Button { reset = true } label: {
+                    Image(systemName: "arrow.counterclockwise.circle").foregroundStyle(p.accent)
+                        .frame(width: 40,height: 44).contentShape(Rectangle())
+                }.accessibilityLabel("重置草稿")
+                .confirmationDialog("重置装裱和输出设置？将保留已选照片。", isPresented: $reset, titleVisibility: .visible) {
+                    Button("重置草稿", role: .destructive) { store.resetDraft(); activeIndex = 0 }
+                }
                 PikaPrimaryPillButton(title: "导出 \(max(1, store.queuedAssets.count))", systemImage: "square.and.arrow.up", palette: p) {
                     showExportSheet = true
                 }.disabled(store.isCollageMode && store.work().first?.countIssue != nil)
@@ -74,6 +86,24 @@ public struct ExportStudioView: View {
             ZStack {
                 stageBackground(p)
                 NativePreview(job: store.isCollageMode ? store.work()[0] : StudioTask(assets: [photo], border: spec, layout: nil))
+                    .overlay {
+                        if store.isCollageMode && store.layout == .freeform {
+                            GeometryReader { proxy in
+                                Color.clear.contentShape(Rectangle()).gesture(
+                                    DragGesture().onChanged { value in
+                                        let i = min(activeIndex, max(0,queue.count - 1))
+                                        let start = dragStart ?? store.layer(i)
+                                        dragStart = start
+                                        var next = start
+                                        let span = max(1,min(proxy.size.width,proxy.size.height) * 0.95)
+                                        next.x = min(1,max(0,start.x + value.translation.width / span))
+                                        next.y = min(1,max(0,start.y + value.translation.height / span))
+                                        store.layerEdits[i] = next
+                                    }.onEnded { _ in dragStart = nil }
+                                )
+                            }
+                        }
+                    }
                     .padding(.horizontal, 6)
                     .padding(.top, 47)
                     .padding(.bottom, 12)
@@ -92,6 +122,8 @@ public struct ExportStudioView: View {
                                         activeIndex = idx
                                         store.exportScope = store.singleOverrides[q.id] == nil ? .global : .single
                                     }
+                                    .accessibilityAddTraits(.isButton)
+                                    .accessibilityLabel("选择第 \(idx+1) 张，" + q.filename)
                             }
                         }
                         }
@@ -169,7 +201,7 @@ public struct ExportStudioView: View {
                 ForEach(ExportControlTab.allCases) { tab in
                     let active = activeTab == tab
                     Button {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) { activeTab = tab }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.78)) { activeTab = tab }
                     } label: {
                         VStack(spacing: 5) {
                             Text(tab.rawValue)
@@ -316,7 +348,7 @@ public struct ExportStudioView: View {
                 .presentationCornerRadius(PikaRadius.sheetTop)
         }
         .sheet(isPresented: $showExportSheet) {
-            StudioOutput(jobs: store.work(), palette: p) {
+            StudioOutput(store: store, jobs: store.work(), palette: p) {
                 showExportSheet = false
                 activeTab = .watermark
             }

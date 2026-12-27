@@ -40,6 +40,7 @@ targets:
         CFBundleVersion: "1"
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         CFBundleDisplayName: PikaFolio
+        NSBonjourServices: ["_pikafoliosync._tcp"]
         NSLocalNetworkUsageDescription: 连接同一局域网的桌面端以传输所选照片。
         NSCameraUsageDescription: 扫描桌面端快传二维码。
         NSPhotoLibraryUsageDescription: PikaFolio 需要访问你的相册以浏览、选片与装裱照片。

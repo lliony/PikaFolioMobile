@@ -7,9 +7,11 @@ public enum MainTab: Hashable {
 }
 
 public struct MainTabView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var store = PikaStore.live()
     @State private var selectedTab: MainTab = .gallery
     @State private var presentedViewerId: String?
+    @Environment(\.scenePhase) private var phase
     @Namespace private var tabAnim
 
     public init() {}
@@ -48,6 +50,7 @@ public struct MainTabView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
         }
+        .onChange(of: phase) { _, value in if value != .active { store.flushDraft() } }
         .alert("画册操作失败", isPresented: Binding(get: { store.issue != nil }, set: { _ in store.issue = nil })) {
             Button("关闭") { store.issue = nil }
         } message: { Text(store.issue ?? "") }
@@ -76,7 +79,7 @@ public struct MainTabView: View {
     private func tabButton(_ tab: MainTab, title: String, icon: String, badge: Int?, palette p: PikaPalette) -> some View {
         let active = selectedTab == tab
         return Button {
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.76)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.76)) {
                 selectedTab = tab
             }
         } label: {

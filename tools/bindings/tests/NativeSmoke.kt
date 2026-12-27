@@ -7,6 +7,13 @@ fun main(args: Array<String>) {
     val token = ExportToken()
     val edit = AssetEdits(90u,NormalizedRect(.125,.125,.75,.75),4u,1,true,false)
     val db = CatalogHandle(dir.resolve("test.db").path)
+    val draft = """{"queue":["one"],"collage":true}"""
+    db.saveStudioDraft(draft)
+    CatalogHandle(dir.resolve("test.db").path).use {
+        check(it.loadStudioDraft() == draft)
+        it.clearStudioDraft()
+    }
+    check(db.loadStudioDraft() == null)
     val a = db.upsert("content://photos/1","Alpine.JPG",1,edit)
     val album = db.createCollection("旅程")
     db.membership(album,a.id,true)

@@ -1,4 +1,6 @@
 //! 先在原尺寸算边距，再统一缩放边界，避免预览和导出分别舍入产生累积误差。
+mod color;
+pub use color::convert_srgb;
 mod composition;
 mod frames;
 mod layouts;

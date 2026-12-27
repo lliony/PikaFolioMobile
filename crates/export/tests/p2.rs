@@ -128,11 +128,25 @@ fn watermark_and_masks() {
         Err(PikaError::Invalid(_))
     ));
 }
+fn golden(image: &RgbaImage, repeat: RgbaImage, background: [u8; 4]) -> u64 {
+    let (w, h) = image.dimensions();
+    assert!(w > 0 && h > 0);
+    assert!(image.as_raw() == repeat.as_raw());
+    let content = image
+        .pixels()
+        .filter(|p| p.0.iter().zip(background).any(|(x, y)| x.abs_diff(y) > 24))
+        .count();
+    assert!(content > (w * h / 10) as usize);
+    image.as_raw().iter().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+    })
+}
 #[test]
 fn distinct_frames() {
     use BorderType::*;
     let source = image::open(fixture()).unwrap();
     let mut seen = std::collections::HashSet::new();
+    let mut hashes = vec![];
     for kind in [
         None, Solid, Brand, Polaroid, Film, Poster, Floating, Torn, FilmScan, Travel, Journey,
         CameraFlip, FujiRecipe, Popout,
@@ -147,8 +161,32 @@ fn distinct_frames() {
         };
         let (img, p) = render_border(source.clone(), &s, 360).unwrap();
         assert_eq!(img.dimensions(), (p.canvas_width, p.canvas_height));
+        hashes.push(golden(
+            &img,
+            render_border(source.clone(), &s, 360).unwrap().0,
+            s.color_rgba,
+        ));
         assert!(seen.insert(img.into_raw()), "{kind:?}");
     }
+    assert_eq!(
+        hashes,
+        [
+            6348140323286183489,
+            15084903700590638214,
+            16243262725886905804,
+            13960977808588965254,
+            14040327716258273870,
+            16924070765081794086,
+            3966467580684606723,
+            9697222963054262772,
+            16091574635922432318,
+            12467525589000545527,
+            4851821772454681894,
+            9918195672951418683,
+            9189324130311518635,
+            827578316874172148
+        ]
+    );
 }
 #[test]
 fn layouts_and_limits() {
@@ -164,6 +202,7 @@ fn layouts_and_limits() {
         aspects: vec![0.6, 1.8, 1.2],
     };
     let mut seen = std::collections::HashSet::new();
+    let mut hashes = vec![];
     for layout in [
         Grid,
         Strip,
@@ -174,17 +213,35 @@ fn layouts_and_limits() {
         BackdropStrip,
     ] {
         s.layout = layout;
-        let (img, p) = render_collage(3, &s, |i| {
-            Ok(DynamicImage::ImageRgba8(RgbaImage::from_pixel(
-                32,
-                32,
-                Rgba([i as u8 * 50, 55, 123, 255]),
-            )))
-        })
-        .unwrap();
+        let render = || {
+            render_collage(3, &s, |i| {
+                Ok(DynamicImage::ImageRgba8(RgbaImage::from_pixel(
+                    32,
+                    32,
+                    Rgba([i as u8 * 50, 55, 123, 255]),
+                )))
+            })
+            .unwrap()
+        };
+        let (img, p) = render();
+        assert_eq!(img.dimensions(), (p.width, p.height));
+        assert!(p.cells.iter().all(|cell| cell.w > 0 && cell.h > 0));
+        hashes.push(golden(&img, render().0, s.background));
         assert_eq!(p.cells.len(), 3);
         assert!(seen.insert(img.into_raw()), "{layout:?}");
     }
+    assert_eq!(
+        hashes,
+        [
+            11762510447454071173,
+            3062878457222365989,
+            5164478538154998944,
+            10415904938200035461,
+            15971008579182611293,
+            1330975982900453605,
+            8600499206640481701
+        ]
+    );
     s.aspects.clear();
     assert!(compute_collage_plan(8, &s).is_err());
     s.layout = Magazine;
