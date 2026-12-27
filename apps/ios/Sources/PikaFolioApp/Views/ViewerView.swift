@@ -1,4 +1,5 @@
 import SwiftUI
+import AVKit
 import PikaFolioCore
 
 public struct ViewerView: View {
@@ -7,6 +8,10 @@ public struct ViewerView: View {
     @State private var isZoomed = false
     @State private var showAB = false
     @State private var showExif = true
+    @State private var immersive = false
+    @GestureState private var original = false
+    @State private var quick = false
+    @State private var playing = false
     let onClose: () -> Void
 
     public init(store: PikaStore, initialAssetId: String, onClose: @escaping () -> Void) {
@@ -24,7 +29,7 @@ public struct ViewerView: View {
         let accent = Color(hex: 0xDDBD8B)
 
         VStack(spacing: 8) {
-            // Top bar
+            if !immersive {
             HStack {
                 Button(action: onClose) {
                     HStack(spacing: 4) {
@@ -42,16 +47,22 @@ public struct ViewerView: View {
                 Spacer()
 
                 VStack(spacing: 1) {
-                    Text(asset.title)
+                    Text(asset.title).lineLimit(1)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text("\(asset.filename) · \(asset.formatBadge)")
+                    Text("\(asset.filename) · \(asset.formatBadge)").lineLimit(1)
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.62))
                 }
 
                 Spacer()
 
+                Button {
+                    store.sendIDs.insert(asset.id)
+                    quick = true
+                } label: { Image(systemName: "arrow.left.arrow.right.circle").frame(width: 32,height: 40).foregroundStyle(accent) }
+                .accessibilityLabel("快传")
+                if asset.video != true {
                 Button {
                     store.toggleQueue(for: asset.id)
                 } label: {
@@ -66,12 +77,17 @@ public struct ViewerView: View {
                     .background(Capsule().fill(asset.queuedForExport ? accent : Color.white.opacity(0.12)))
                 }
                 .buttonStyle(PikaScaleButtonStyle())
+                }
             }
             .padding(.horizontal, 12)
-
+            }
             // Main Darkroom Photo Stage
             ZStack {
-                if showAB, let other = store.sourceAssets.first(where: { $0.id != asset.id }) {
+                if playing || asset.video == true {
+                    MovieStage(asset: asset).id(asset.id)
+                } else if original {
+                    PhotoArtPlaceholder(asset: asset,fill: false)
+                } else if showAB, let other = store.sourceAssets.first(where: { $0.id != asset.id }) {
                     HStack(spacing: 2) {
                         PhotoArtPlaceholder(asset: asset)
                         PhotoArtPlaceholder(asset: other)
@@ -82,7 +98,7 @@ public struct ViewerView: View {
                         .scaleEffect(isZoomed ? 1.75 : 1.0)
                 }
 
-                if asset.crop != .full && !showAB && !isZoomed {
+                if asset.crop != .full && !showAB && !isZoomed && !original && !immersive && !playing {
                     Canvas { ctx, size in
                         var grid = Path()
                         for i in 1...2 {
@@ -105,6 +121,21 @@ public struct ViewerView: View {
                 }
             }
 
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if !playing && asset.video != true && !original { withAnimation(.easeInOut(duration: 0.22)) { immersive.toggle() } }
+            }
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.22)
+                .sequenced(before: DragGesture(minimumDistance: 0))
+                .updating($original) { phase, held, _ in
+                    if case .second(true, _) = phase { held = true }
+                })
+
+            if !immersive {
+            if asset.live == true {
+                Button(playing ? "返回照片" : "LIVE 播放") { playing.toggle() }.foregroundStyle(accent)
+            }
+            if asset.video != true {
             if showExif {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -167,6 +198,7 @@ public struct ViewerView: View {
             }
             .padding(.horizontal, 12)
 
+            }
             // Filmstrip
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 8) {
@@ -180,13 +212,15 @@ public struct ViewerView: View {
                                     .strokeBorder(active ? accent : .clear, lineWidth: 2)
                             )
                             .opacity(active ? 1.0 : 0.56)
-                            .onTapGesture { currentId = item.id }
+                            .onTapGesture { playing = false; isZoomed = false; currentId = item.id }
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
             }.frame(height: 46)
+            }
         }
+        .sheet(isPresented: $quick) { QuickTransferView(store: store) }
         .background(Color(hex: 0x101112).ignoresSafeArea())
     }
 
@@ -203,5 +237,35 @@ public struct ViewerView: View {
                 )
         }
         .buttonStyle(PikaScaleButtonStyle())
+    }
+}
+
+private struct MovieStage: View {
+    let asset: PhotoAsset
+    @State private var player: AVPlayer?
+    @State private var failed = false
+    @State private var file: URL?
+
+    var body: some View {
+        Group {
+            if let player { VideoPlayer(player: player) }
+            else if failed { Text("视频不可用，请检查相册权限或网络").foregroundStyle(.white) }
+            else { ProgressView().tint(.white) }
+        }
+        .task {
+            let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".mov")
+            do {
+                try await asset.copyVideo(to: url)
+                try Task.checkCancellation()
+                file = url
+                player = AVPlayer(url: url)
+                player?.play()
+            } catch { try? FileManager.default.removeItem(at: url); failed = true }
+        }
+        .onDisappear {
+            player?.pause()
+            player = nil
+            if let file { try? FileManager.default.removeItem(at: file) }
+        }
     }
 }

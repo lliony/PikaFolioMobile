@@ -56,7 +56,27 @@ public final class PikaStore {
     private var membership: Set<String> = []
     private var tagged: Set<String> = []
     private var keys: [String:String] = [:]
-    private var catalog: CatalogHandle?
+    public private(set) var catalog: CatalogHandle?
+    public var quickClient: QuickClient?
+    public var online = false
+    public var transferring = false
+    public var sendIDs = Set<String>()
+    public var failedDownloads: [QuickFile] = []
+    public var failedUploads = Set<String>()
+    public var delivery: Delivery = .original
+    public var timeline = true
+    public var fill = true
+    public var columns = 2
+    public var collapse = true
+    public var hideRejected = false
+    public var camera = ""
+    public var lens = ""
+    public var kind = "all"
+    public var expanded = Set<String>()
+    public func resetFilters() {
+        camera = ""; lens = ""; kind = "all"; hideRejected = false
+        activeFilter = .all; filterTags([]); chooseCollection(nil); keyword = ""
+    }
     public var layout: CollageKind? {
         guard isCollageMode else { return nil }
         switch collageLayout {
@@ -91,6 +111,9 @@ public final class PikaStore {
                                 filename: asset.filename, takenAt: asset.takenAt ?? Int64(asset.dateDay) ?? 0, initial: asset.nativeEdits)
         keys[asset.id] = row.id
         photo.restore(row.edits)
+        photo.filename = row.filename
+        photo.dhash = row.dhash ?? photo.dhash
+        try db.setMetadata(id: row.id, camera: photo.exif.camera, lens: photo.exif.lens, kind: photo.kind, dhash: photo.dhash)
         return photo
     }
     public func addImported(_ photo: PhotoAsset) throws {
@@ -253,14 +276,18 @@ public final class PikaStore {
     public var palette: PikaPalette { PikaPalette.forMode(themeMode) }
 
     public var queuedAssets: [PhotoAsset] {
-        sourceAssets.filter(\.queuedForExport)
+        sourceAssets.filter { $0.queuedForExport && $0.video != true }
     }
 
     public var filteredAssets: [PhotoAsset] {
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         let assets = sourceAssets.filter { photo in
             let key = keys[photo.id] ?? ""
-            return (collectionID == nil || membership.contains(key)) && (tagIDs.isEmpty || tagged.contains(key))
+            return (!hideRejected || photo.flag != .rejected)
+                && (camera.isEmpty || photo.exif.camera == camera)
+                && (lens.isEmpty || photo.exif.lens == lens)
+                && (kind == "all" || photo.kind == kind)
+                && (collectionID == nil || membership.contains(key)) && (tagIDs.isEmpty || tagged.contains(key))
                 && (query.isEmpty || [photo.title,photo.filename,photo.exif.camera,photo.dateGroupLabel].contains { $0.localizedCaseInsensitiveContains(query) })
         }.sorted { a,b in
             let (lhs,rhs) = descending ? (b,a) : (a,b)
@@ -324,7 +351,7 @@ public final class PikaStore {
 
     public func batchAddSelectedToQueue() {
         for idx in assets.indices where selectedBatchIds.contains(assets[idx].id) {
-            edit(idx) { $0.queuedForExport = true }
+            if assets[idx].video != true { edit(idx) { $0.queuedForExport = true } }
         }
         isMultiSelect = false
         selectedBatchIds.removeAll()
@@ -379,22 +406,66 @@ extension PikaStore {
             else { throw StudioIssue.missing }
             let rotated = (info[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
             let tiff = info[kCGImagePropertyTIFFDictionary] as? [CFString:Any]
+            let exif = info[kCGImagePropertyExifDictionary] as? [CFString:Any]
             let model = tiff?[kCGImagePropertyTIFFModel] as? String
-            return PhotoAsset(id: file.deletingPathExtension().lastPathComponent, localIdentifier: file.lastPathComponent,
+            return PhotoAsset(id: file.deletingPathExtension().lastPathComponent, localIdentifier: file.lastPathComponent, takenAt: Int64(Date.now.timeIntervalSince1970),
                               title: item.name, filename: item.name, dateDay: Date.now.formatted(.dateTime.day()),
                               dateGroupLabel: "局域网快传", formatBadge: file.pathExtension.uppercased(),
                               width: rotated ? h : w, height: rotated ? w : h, rotationDeg: 0, exifOriented: false,
                               crop: .full, rating: 0, flag: .none, queuedForExport: false, availability: .ready,
                               exif: ExifSummary(make: tiff?[kCGImagePropertyTIFFMake] as? String,
-                                                camera: model ?? "", lens: "", focalLength: "", aperture: "", shutter: "", iso: ""),
+                                                camera: model ?? "", lens: exif?[kCGImagePropertyExifLensModel] as? String ?? "", focalLength: "", aperture: "", shutter: "", iso: ""),
                               previewHexTop: 0x343434, previewHexBottom: 0x202020)
         }.value
         try addImported(photo)
+        collections = try catalog.collections()
+        resetFilters()
         systemSource = false
         selectedBatchIds.removeAll()
-        filterTags([])
-        keyword = ""
-        chooseCollection(nil)
-        activeFilter = .all
+    }
+}
+
+extension PikaStore {
+    @MainActor public func indexLocalPhotos() async {
+        guard let catalog else { return }
+        let pending = assets.filter { $0.systemID == nil && $0.dhash == nil }
+        for photo in pending {
+            guard !Task.isCancelled else { return }
+            let hash = await Task.detached { photo.thumbnailHash() }.value
+            guard let hash, let key = keys[photo.id], let index = assets.firstIndex(where: { $0.id == photo.id }) else { continue }
+            do {
+                try catalog.setMetadata(id: key, camera: photo.exif.camera, lens: photo.exif.lens, kind: photo.kind, dhash: hash)
+                assets[index].dhash = hash
+            } catch { issue = error.localizedDescription }
+        }
+    }
+
+    public var selectedPhotos: [PhotoAsset] { filteredAssets.filter { selectedBatchIds.contains($0.id) } }
+    public func rename(_ template: String) {
+        do {
+            guard let catalog else { throw StudioIssue.missing }
+            let selected = selectedPhotos
+            let ids = selected.compactMap { keys[$0.id] }
+            guard ids.count == selected.count else { throw StudioIssue.missing }
+            let names = try catalog.batchRename(ids: ids, template: template)
+            let renamed = Dictionary(uniqueKeysWithValues: zip(selected.map(\.id),names))
+            for index in assets.indices {
+                if let name = renamed[assets[index].id] { assets[index].filename = name }
+            }
+            selectedBatchIds.removeAll()
+        } catch { issue = "无法重命名，请检查模板、文件名长度与占位符" }
+    }
+    public func removeImports() {
+        let ids = Set(selectedPhotos.filter { $0.localIdentifier != nil }.map(\.id))
+        let remaining = assets.filter { !ids.contains($0.id) }
+        do {
+            guard let catalog else { throw StudioIssue.missing }
+            let data = try JSONEncoder().encode(remaining.filter { $0.localIdentifier != nil })
+            try catalog.savePreference(name: "imports", value: String(decoding: data, as: UTF8.self))
+            assets = remaining
+            sendIDs.subtract(ids)
+            selectedBatchIds.removeAll()
+            isMultiSelect = false
+        } catch { issue = error.localizedDescription }
     }
 }

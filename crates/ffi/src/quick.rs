@@ -71,7 +71,25 @@ fn parse(address: &str) -> Api<(SocketAddr, &str)> {
     }
     Ok((addr, secret))
 }
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum Delivery {
+    Original,
+    RenderedJpg,
+    Preview2048,
+}
 #[derive(uniffi::Record)]
+pub struct QuickUpload {
+    pub filename: String,
+    pub job: FrameJob,
+    pub delivery: Delivery,
+}
+#[derive(uniffi::Record)]
+pub struct QuickResult {
+    pub item: QuickFile,
+    pub path: Option<String>,
+    pub error: Option<String>,
+}
+#[derive(Clone, uniffi::Record)]
 pub struct QuickFile {
     pub id: String,
     pub name: String,
@@ -183,12 +201,178 @@ impl QuickClient {
             })
             .collect()
     }
+
+    pub fn peer(&self) -> String {
+        self.base
+            .trim_start_matches("http://")
+            .trim_end_matches("/api/v1")
+            .to_owned()
+    }
     pub fn receive(
         &self,
         item: QuickFile,
         directory: String,
         catalog: Arc<CatalogHandle>,
     ) -> Api<String> {
+        let result = self.download(item.clone(), directory, &catalog);
+        self.record(
+            &catalog,
+            "receive",
+            &item.name,
+            item.size,
+            result.as_ref().err(),
+        )?;
+        result
+    }
+    pub fn receive_batch(
+        &self,
+        items: Vec<QuickFile>,
+        directory: String,
+        catalog: Arc<CatalogHandle>,
+    ) -> Vec<QuickResult> {
+        items
+            .into_iter()
+            .map(|item| {
+                let result = self.receive(item.clone(), directory.clone(), catalog.clone());
+                QuickResult {
+                    item,
+                    path: result.as_ref().ok().cloned(),
+                    error: result.err().map(|e| e.to_string()),
+                }
+            })
+            .collect()
+    }
+    pub fn retry_failed(
+        &self,
+        previous: Vec<QuickResult>,
+        directory: String,
+        catalog: Arc<CatalogHandle>,
+    ) -> Vec<QuickResult> {
+        self.receive_batch(
+            previous
+                .into_iter()
+                .filter(|r| r.error.is_some())
+                .map(|r| r.item)
+                .collect(),
+            directory,
+            catalog,
+        )
+    }
+    pub fn send_batch(
+        &self,
+        items: Vec<QuickUpload>,
+        directory: String,
+        catalog: Arc<CatalogHandle>,
+    ) -> Vec<QuickResult> {
+        items
+            .into_iter()
+            .map(|upload| {
+                let mut item = QuickFile {
+                    id: upload.job.id.clone(),
+                    name: upload.filename.clone(),
+                    size: 0,
+                };
+                let result = self.upload(upload, &directory, &mut item);
+                let history = self.record(
+                    &catalog,
+                    "send",
+                    &item.name,
+                    item.size,
+                    result.as_ref().err(),
+                );
+                QuickResult {
+                    item,
+                    path: None,
+                    error: result.and(history).err().map(|e| e.to_string()),
+                }
+            })
+            .collect()
+    }
+}
+impl QuickClient {
+    fn record(
+        &self,
+        catalog: &CatalogHandle,
+        direction: &str,
+        filename: &str,
+        bytes: u64,
+        error: Option<&CoreError>,
+    ) -> Api<()> {
+        let status = match error {
+            None => "success",
+            Some(CoreError::Cancelled) => "cancelled",
+            _ => "failed",
+        };
+        catalog.record_quick_transfer(
+            direction.into(),
+            self.peer(),
+            filename.into(),
+            bytes.min(i64::MAX as u64),
+            status.into(),
+            error.map(ToString::to_string),
+        )
+    }
+    fn upload(&self, upload: QuickUpload, directory: &str, item: &mut QuickFile) -> Api<()> {
+        name(&item.name)?;
+        let mut job = upload.job;
+        let temp;
+        let path = match upload.delivery {
+            Delivery::Original => job.source.path,
+            delivery => {
+                temp = tempfile::tempdir_in(directory).map_err(ioerr)?;
+                let dir = temp.path();
+                let stem = Path::new(&item.name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .ok_or_else(bad)?;
+                if matches!(delivery, Delivery::Preview2048) {
+                    item.name = format!("{stem}-2048.jpg");
+                    let output = dir.join("preview.jpg");
+                    let image = pika_export::read_photo(Path::new(&job.source.path))?;
+                    let image = if image.width().max(image.height()) > 2048 {
+                        image.thumbnail(2048, 2048)
+                    } else {
+                        image
+                    };
+                    image::codecs::jpeg::JpegEncoder::new_with_quality(
+                        File::create(&output).map_err(ioerr)?,
+                        84,
+                    )
+                    .encode_image(&image.to_rgb8())
+                    .map_err(|_| bad())?;
+                    output.to_string_lossy().into_owned()
+                } else {
+                    item.name = format!("{stem}-PikaFolio.jpg");
+                    job.id = "photo".into();
+                    let frame = job.frame.clone().ok_or_else(bad)?;
+                    let spec = OutputSpec {
+                        format: FileFormat::Jpg,
+                        jpeg_quality: 92,
+                        long_edge: 0,
+                        display_p3: false,
+                        preserve_exif: true,
+                        adobe_rgb: false,
+                    };
+                    let row = export_batch(
+                        vec![job],
+                        dir.to_string_lossy().into_owned(),
+                        frame,
+                        spec,
+                        None,
+                        ExportToken::new(),
+                    )?
+                    .pop()
+                    .ok_or_else(bad)?;
+                    row.output_path.ok_or_else(|| CoreError::Encode {
+                        detail: row.failure.unwrap_or_default(),
+                    })?
+                }
+            }
+        };
+        item.size = std::fs::metadata(&path).map_err(ioerr)?.len();
+        self.send_photo(path, item.name.clone())
+    }
+    fn download(&self, item: QuickFile, directory: String, catalog: &CatalogHandle) -> Api<String> {
         name(&item.name)?;
         let id = key(&item.id)?;
         if !(1..=128 * 1024 * 1024).contains(&item.size) {
@@ -232,6 +416,7 @@ impl QuickClient {
         if w == 0 || h == 0 || w as u64 * h as u64 > 50_000_000 {
             return Err(bad());
         }
+        let hash = pika_render::dhash(&pika_export::read_photo(tmp.path())?);
         let filename = format!("{}.{ext}", d::AssetId::new_v4());
         let path = dir.join(&filename);
         tmp.persist_noclobber(&path).map_err(|e| ioerr(e.error))?;
@@ -240,12 +425,26 @@ impl QuickClient {
         } else {
             format!("file://{}", path.display())
         };
-        if let Err(e) = catalog.upsert(uri, item.name, 0, d::EditState::default().into()) {
+        let mut asset = d::Asset::new(
+            item.name,
+            0,
+            d::Resource {
+                provider: d::Provider::SandboxImport,
+                source_id: uri,
+                availability: d::Availability::Ready,
+            },
+        );
+        asset.dhash = Some(hash);
+        let result = catalog.lock().and_then(|c| Ok(c.import_quick(&asset)?));
+        if let Err(e) = result {
             let _ = std::fs::remove_file(&path);
             return Err(e);
         }
         Ok(path.to_string_lossy().into_owned())
     }
+}
+#[uniffi::export]
+impl QuickClient {
     pub fn send_photo(&self, path: String, filename: String) -> Api<()> {
         const BLOCK: usize = 4 * 1024 * 1024;
         let mut f = File::open(path).map_err(ioerr)?;
@@ -307,21 +506,105 @@ mod tests {
         assert_eq!(parse("http://192.168.0.2:8080/#abcd").unwrap().1, "abcd");
     }
     #[test]
+    fn resume_and_reject_redirect() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let redirected = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = redirected.local_addr().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("photo.jpg");
+        let mut data = vec![0; 4 << 20];
+        data.extend_from_slice(b"last chunk");
+        std::fs::write(&file, &data).unwrap();
+        let server = std::thread::spawn(move || {
+            for (path, reply) in [
+                (
+                    "transfers",
+                    json!({"id":"b","files":[{"id":"a","offset":4<<20}]}),
+                ),
+                ("transfers/b/files/a/chunks/1", json!(true)),
+                ("transfers/b/complete", json!(1)),
+                ("status", json!(false)),
+            ] {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&sock);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert!(line.contains(&format!("/api/v1/{path} ")));
+                let mut size = 0;
+                loop {
+                    line.clear();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = line.to_lowercase().strip_prefix("content-length: ") {
+                        size = v.trim().parse().unwrap()
+                    }
+                }
+                let mut bytes = vec![0; size];
+                reader.read_exact(&mut bytes).unwrap();
+                if path == "transfers" {
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&bytes).unwrap()[0]["hash"],
+                        format!("{:x}", Sha256::digest(&data))
+                    )
+                }
+                if path.ends_with("/1") {
+                    assert_eq!(bytes, b"last chunk")
+                }
+                let status = if path == "status" {
+                    format!("302 Found\r\nLocation: http://{target}/")
+                } else {
+                    "200 OK".into()
+                };
+                write!(
+                    sock,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.to_string().len()
+                )
+                .unwrap();
+            }
+        });
+        let c = QuickClient::new(addr.to_string(), String::new(), Some("token".into())).unwrap();
+        c.send_photo(file.to_string_lossy().into_owned(), "photo.jpg".into())
+            .unwrap();
+        assert!(c.status().is_err());
+        server.join().unwrap();
+        redirected.set_nonblocking(true).unwrap();
+        assert_eq!(
+            redirected.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
     fn paired_roundtrip() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let dir = tempfile::tempdir().unwrap();
         let mut bytes = io::Cursor::new(Vec::new());
-        image::RgbImage::new(5, 6)
+        image::RgbImage::new(2304, 144)
             .write_to(&mut bytes, image::ImageFormat::Png)
             .unwrap();
         let data = bytes.into_inner();
         let server = std::thread::spawn(move || {
+            let mut hash = Value::Null;
+            let mut transfer = 0;
+            let mut downloads = 0;
             for path in [
                 "pair",
                 "status",
                 "shares/current",
                 "shares/current/files/a/original",
+                "shares/current/files/b/original",
+                "shares/current/files/b/original",
+                "transfers",
+                "transfers/b/files/a/chunks/0",
+                "transfers/b/complete",
+                "transfers",
+                "transfers/b/files/a/chunks/0",
+                "transfers/b/complete",
                 "transfers",
                 "transfers/b/files/a/chunks/0",
                 "transfers/b/complete",
@@ -359,20 +642,33 @@ mod tests {
                     "status" => json!({"approved":true,"upload":true,"download":true}),
                     "shares/current" => json!([{"name":"山.png","id":"a","size":data.len()}]),
                     "transfers" => {
+                        transfer += 1;
+                        let plan = serde_json::from_slice::<Value>(&body).unwrap();
+                        hash = plan[0]["hash"].clone();
                         assert_eq!(
-                            serde_json::from_slice::<Value>(&body).unwrap()[0]["hash"],
-                            format!("{:x}", Sha256::digest(&data))
+                            plan[0]["name"],
+                            ["山.png", "山-2048.jpg", "山-PikaFolio.jpg"][transfer - 1]
                         );
                         json!({"id":"b","files":[{"id":"a","offset":0}]})
                     }
                     "transfers/b/files/a/chunks/0" => {
-                        assert_eq!(body, data);
+                        assert_eq!(hash, format!("{:x}", Sha256::digest(&body)));
+                        match transfer {
+                            1 => assert_eq!(body, data),
+                            2 => assert_eq!(image::load_from_memory(&body).unwrap().width(), 2048),
+                            _ => assert!(image::load_from_memory(&body).unwrap().width() > 2304),
+                        }
                         json!(true)
                     }
                     _ => json!(1),
                 };
                 let payload = if path.ends_with("original") {
-                    data.clone()
+                    downloads += 1;
+                    if downloads == 2 {
+                        vec![]
+                    } else {
+                        data.clone()
+                    }
                 } else {
                     result.to_string().into_bytes()
                 };
@@ -402,7 +698,19 @@ mod tests {
                 db.clone()
             )
             .is_err());
-        let path = c.receive(item, dest, db.clone()).unwrap();
+        let second = QuickFile {
+            id: "b".into(),
+            ..item.clone()
+        };
+        let result = c.receive_batch(vec![item, second], dest.clone(), db.clone());
+        let path = result[0].path.clone().unwrap();
+        assert!(result[1].error.is_some());
+        let retry = c.retry_failed(result, dest.clone(), db.clone());
+        assert_eq!(retry.len(), 1);
+        assert!(retry[0].error.is_none());
+        let albums = db.collections().unwrap();
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].name, "快传收件箱");
         assert!(Path::new(&path).starts_with(dir.path()));
         assert_eq!(
             db.search(SearchFilter {
@@ -411,16 +719,57 @@ mod tests {
                 flag: None,
                 queued: None,
                 format: String::new(),
-                collection: None,
+                collection: Some(albums[0].id),
                 keyword: String::new(),
                 order: OrderBy::Date,
-                descending: false
+                descending: false,
+                hide_rejected: false,
+                camera: None,
+                lens: None,
+                media_kind: None
             })
             .unwrap()
             .len(),
-            1
+            2
         );
-        c.send_photo(path, "山.png".into()).unwrap();
+        let uploads = [
+            Delivery::Original,
+            Delivery::Preview2048,
+            Delivery::RenderedJpg,
+        ]
+        .into_iter()
+        .map(|delivery| QuickUpload {
+            filename: "山.png".into(),
+            delivery,
+            job: FrameJob {
+                id: "p".into(),
+                source: PhotoSource {
+                    path: path.clone(),
+                    edits: d::EditState::default().into(),
+                },
+                frame: Some(FrameSpec {
+                    kind: FrameKind::Solid,
+                    width_percent: 5.,
+                    rgba: 0xffffffff,
+                    bottom_ratio: 1.,
+                    caption_enabled: false,
+                }),
+                caption: String::new(),
+                watermark: String::new(),
+                outside: false,
+                style: None,
+            },
+        })
+        .collect();
+        let rows = c.send_batch(uploads, dest, db.clone());
+        for row in rows {
+            assert_eq!(row.error, None)
+        }
+        assert_eq!(dir.path().read_dir().unwrap().count(), 2);
+        let history = db.list_quick_history().unwrap();
+        assert_eq!(history.len(), 7);
+        assert_eq!(history[0].direction, "send");
+        assert_eq!(history[4].status, "failed");
         server.join().unwrap();
     }
 }

@@ -61,7 +61,7 @@ object CoreBridge {
     }
 
     private fun metadata(file: File, p: Photo): Pair<String, String> {
-        if (p.camera.isNotEmpty()) return p.camera to "${p.camera}  35mm\n${p.exif.replace("ƒ","f")}"
+        if (p.uri.startsWith("file:///android_asset/") && p.camera.isNotEmpty()) return p.camera to "${p.camera}  35mm\n${p.exif.replace("ƒ","f")}"
         return runCatching {
             val exif = android.media.ExifInterface(file.path)
             fun attr(key: String) = exif.getAttribute(key).orEmpty()
@@ -95,6 +95,38 @@ object CoreBridge {
         return PhotoSource(file.path,edits)
     }
 
+    private fun frameJob(photo: Photo, src: PhotoSource, mat: Mat): FrameJob {
+        val (brand, caption) = metadata(File(src.path), photo)
+        val auto = caption.ifBlank { "${photo.day}   ${photo.type}" }
+        val title = mat.captionText.ifBlank { auto.substringBefore('\n') }
+        val detail = mat.subtitle.ifBlank { auto.substringAfter('\n',"") }
+        val text = listOf(title,detail).filter { it.isNotBlank() }.joinToString("\n")
+        return FrameJob("photo",src,mat.spec(),text,mat.watermark,mat.outside,
+            FrameStyle(mat.brand ?: brand, chineseFontPath, mat.png, false, photo.day.toString(),
+                mat.recipe.title, mat.recipe.parameters, mat.film120, mat.phone, null, mat.mask, mat.zoom, 0.0, 0.0))
+    }
+
+    suspend fun send(context: Context, session: QuickClient, db: CatalogHandle, photo: Photo, mat: Mat,
+                     delivery: Delivery): Boolean = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir,UUID.randomUUID().toString())
+        try {
+            check(dir.mkdirs())
+            val src = if (delivery == Delivery.ORIGINAL) {
+                val file = File(dir,"source")
+                val input = if (photo.uri.startsWith("file:///android_asset/")) context.assets.open(photo.uri.substringAfter("android_asset/"))
+                    else checkNotNull(context.contentResolver.openInputStream(Uri.parse(photo.uri)))
+                input.use { stream -> file.outputStream().use { stream.copyTo(it) } }
+                PhotoSource(file.path,photo.edits())
+            } else stage(context,dir,0,photo,if (delivery == Delivery.PREVIEW2048) 2048 else 0)
+            val item = QuickUpload(photo.name,frameJob(photo,src,mat),delivery)
+            session.sendBatch(listOf(item),dir.path,db).single().error == null
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            db.recordQuickTransfer("send",session.peer(),photo.name,0uL,"failed","原文件不可用，请检查授权")
+            false
+        } finally { dir.deleteRecursively() }
+    }
+
     // 预览和导出共享同一个 Rust 合成入口。每次只发布成功完成的副本。
     suspend fun render(context: Context, photos: List<Photo>, mat: Mat, layout: CollageKind?, edge: Int,
         format: FileFormat, quality: Int, token: ExportToken, preview: Boolean, displayP3: Boolean = false,
@@ -108,14 +140,7 @@ object CoreBridge {
             val output = if (layout == null) {
                 val src = sources.single()
                 val photo = photos.single()
-                val (brand, caption) = metadata(File(src.path), photo)
-                val auto = caption.ifBlank { "${photo.day}   ${photo.type}" }
-                val title = mat.captionText.ifBlank { auto.substringBefore('\n') }
-                val detail = mat.subtitle.ifBlank { auto.substringAfter('\n',"") }
-                val text = listOf(title,detail).filter { it.isNotBlank() }.joinToString("\n")
-                val job = FrameJob("photo",src,null,text,mat.watermark,mat.outside,
-                    FrameStyle(mat.brand ?: brand, chineseFontPath, mat.png, false, photo.day.toString(),
-                        mat.recipe.title, mat.recipe.parameters, mat.film120, mat.phone, null, mat.mask, mat.zoom, 0.0, 0.0))
+                val job = frameJob(photo,src,mat)
                 val row = exportBatch(listOf(job),dir.path,mat.spec(),OutputSpec(format,quality.toUByte(),edge.toUInt(),displayP3,preserveExif && !preview,adobe),null,token).single()
                 File(checkNotNull(row.outputPath) { row.failure ?: "渲染失败" })
             } else {

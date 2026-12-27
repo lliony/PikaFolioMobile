@@ -67,10 +67,10 @@ fun CustomPresets(state: StudioState, mat: Mat, apply: (Mat) -> Unit) {
 }
 
 @Composable
-fun SearchTools(state: StudioState, selected: List<Photo>, clear: () -> Unit) {
+fun SearchTools(state: StudioState, selected: List<Photo>, tagsOpen: MutableState<Boolean>, clear: () -> Unit) {
     val c = Pika.current
     var ordering by remember { mutableStateOf(false) }
-    var tagging by remember { mutableStateOf(false) }
+    var tagging by tagsOpen
     val labels = mapOf(OrderBy.DATE to "拍摄时间",OrderBy.NAME to "名称",OrderBy.RATING to "星级")
     Row(Modifier.padding(horizontal = 12.dp),verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(state.keyword,{ state.keyword = it }, Modifier.weight(1f), singleLine = true,

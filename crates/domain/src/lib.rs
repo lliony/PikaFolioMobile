@@ -65,6 +65,8 @@ model!(
         pub id: AssetId,
         pub filename: String,
         pub taken_at: i64,
+        #[serde(default)]
+        pub dhash: Option<i64>,
         pub resource: Resource,
         pub edit: EditState,
     }
@@ -76,6 +78,7 @@ impl Asset {
             id: AssetId::new_v4(),
             filename,
             taken_at,
+            dhash: None,
             resource,
             edit: EditState::default(),
         }

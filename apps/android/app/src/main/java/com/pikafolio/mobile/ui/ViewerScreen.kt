@@ -1,6 +1,13 @@
 package com.pikafolio.mobile.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.viewinterop.AndroidView
+import android.net.Uri
+import android.widget.VideoView
+import android.widget.MediaController
+import java.io.File
+import uniffi.pika_core.inspectMotionPhoto
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -47,31 +54,39 @@ fun rememberPhoto(photo: Photo): State<Result<Bitmap>?> {
 }
 
 @Composable
-fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select: (Photo) -> Unit, close: () -> Unit) {
+fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, quick: () -> Unit, select: (Photo) -> Unit, close: () -> Unit) {
     BackHandler(onBack = close)
     val c = Pika.current
+    var immersive by remember { mutableStateOf(false) }
+    var playing by remember(p.uri) { mutableStateOf(p.kind == "video") }
     var compare by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(true) }
     var cropping by remember { mutableStateOf(false) }
     if (cropping) CropSheet(p,update) { cropping = false }
-    val result by rememberPhoto(p)
+    val result = if (p.kind != "video") rememberPhoto(p).value else null
     val bitmap = result?.getOrNull()
     val current = photos.indexOf(p)
     val strip = rememberLazyListState()
     LaunchedEffect(current) { strip.scrollToItem(current.coerceAtLeast(0)) }
     Column(Modifier.fillMaxSize().background(c.stage).safeDrawingPadding()) {
+        AnimatedVisibility(!immersive) {
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Capsule("返回", onClick = close)
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(p.name, color = c.text, fontSize = 13.sp, maxLines = 1)
                 Text("${current+1} / ${photos.size}", color = c.secondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
             }
-            Capsule(if (p.queued) "✓ 待导出" else "加入导出", selected = p.queued) { update(p.copy(queued = !p.queued)) }
+            IconButton(quick) { Icon(Icons.Outlined.SwapHoriz,"快传",tint = c.accent) }
+            if (p.kind != "video") Capsule(if (p.queued) "✓ 待导出" else "加入导出", selected = p.queued) { update(p.copy(queued = !p.queued)) }
         }
-        key(p.uri, p.crop, p.rotation, bitmap) {
+        }
+        if (playing) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment = Alignment.Center) {
+            key(p.uri) { MoviePlayer(p) }
+        } else key(p.uri, p.crop, p.rotation, bitmap) {
             var scale by remember { mutableFloatStateOf(1f) }
             var pan by remember { mutableStateOf(Offset.Zero) }
             var original by remember { mutableStateOf(false) }
+            var held by remember { mutableStateOf(false) }
             var focus by remember { mutableFloatStateOf(2f) }
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()
                 .onSizeChanged { s ->
@@ -81,7 +96,16 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select:
                     detectTapGestures(onDoubleTap = {
                         scale = if (scale != 1f) 1f else focus
                         pan = Offset.Zero
-                    }, onLongPress = { original = true }, onPress = { tryAwaitRelease(); original = false })
+                    }, onTap = { if (!held) immersive = !immersive }, onPress = {
+                        held = false
+                        try {
+                            if (withTimeoutOrNull(220L) { tryAwaitRelease() } == null) {
+                                held = true
+                                original = true
+                                tryAwaitRelease()
+                            }
+                        } finally { original = false }
+                    })
                 }.pointerInput(Unit) {
                     detectTransformGestures { _, delta, zoom, _ ->
                         scale = (scale * zoom).coerceIn(1f,8f)
@@ -96,12 +120,12 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select:
                         scaleX = scale; scaleY = scale; translationX = pan.x; translationY = pan.y
                     }, contentAlignment = Alignment.Center) {
                         Image(bitmap.asImageBitmap(), p.name, Modifier.fillMaxSize())
-                        if (compare || original) AsyncImage(p.uri, "原图", Modifier.fillMaxSize().drawWithContent {
+                        if (compare || original) AsyncImage(p.uri, "原图", Modifier.fillMaxSize().then(if (original) Modifier.background(c.stage) else Modifier).drawWithContent {
                             clipRect(right = if (original) size.width else size.width/2) { this@drawWithContent.drawContent() }
                         })
                     }
                     if (compare && !original) Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White))
-                    if (p.crop != fullCrop() && !original && scale == 1f) Canvas(Modifier.aspectRatio(bitmap.width.toFloat()/bitmap.height).fillMaxSize()) {
+                    if (p.crop != fullCrop() && !immersive && !original && scale == 1f) Canvas(Modifier.aspectRatio(bitmap.width.toFloat()/bitmap.height).fillMaxSize()) {
                         for (n in 1..2) {
                             val v = size.width*n/3
                             drawLine(Color.White.copy(.7f), Offset(v,0f), Offset(v,size.height))
@@ -111,6 +135,9 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select:
                 }
             }
         }
+        AnimatedVisibility(!immersive) {
+        Column {
+        if (p.video != null || p.embedded) Capsule(if (playing) "返回照片" else "LIVE 播放",Modifier.align(Alignment.CenterHorizontally)) { playing = !playing }
         if (info && bitmap != null) Row(Modifier.padding(10.dp).fillMaxWidth().background(c.surface,RoundedCornerShape(18.dp))
             .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (p.logo.isNotEmpty()) AsyncImage(p.logo, p.camera, Modifier.padding(end = 8.dp).size(36.dp))
@@ -120,7 +147,7 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select:
             }
             Histogram(bitmap)
         }
-        Rail {
+        if (p.kind != "video") Rail {
             Row(Modifier.background(c.surface,Pill)) {
                 (1..5).forEach { rating ->
                     Icon(if (rating <= p.rating) Icons.Outlined.Star else Icons.Outlined.StarBorder, "$rating 星",
@@ -147,11 +174,13 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select:
         }
         LazyRow(state = strip, contentPadding = PaddingValues(10.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             items(photos, key = { it.uri }) { photo ->
-                AsyncImage(photo.uri, photo.name, Modifier.size(58.dp).clip(RoundedCornerShape(10.dp))
+                MediaThumbnail(photo, Modifier.size(58.dp).clip(RoundedCornerShape(10.dp))
                     .border(2.dp,if (p == photo) c.accent else Color.Transparent,RoundedCornerShape(10.dp))
-                    .clickable { select(photo) }, contentScale = ContentScale.Crop)
+                    .clickable { select(photo) }, true)
             }
         }
+    }
+    }
     }
 }
 
@@ -175,4 +204,49 @@ private fun Histogram(bitmap: Bitmap) {
             }
         }
     }
+}
+
+@Composable
+private fun MoviePlayer(photo: Photo) {
+    val context = LocalContext.current
+    var uri by remember { mutableStateOf<Uri?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var view by remember { mutableStateOf<VideoView?>(null) }
+    LaunchedEffect(photo.uri) {
+        var clip: File? = null
+        try {
+            uri = if (photo.video != null || !photo.embedded) Uri.parse(photo.video ?: photo.uri) else withContext(Dispatchers.IO) {
+                val source = File.createTempFile("motion-", ".jpg",context.cacheDir)
+                try {
+                    checkNotNull(context.contentResolver.openInputStream(Uri.parse(photo.uri))).use { input ->
+                        source.outputStream().use { input.copyTo(it) }
+                    }
+                    val size = inspectMotionPhoto(source.path).videoLength.toLong()
+                    val file = File.createTempFile("clip-", ".mp4",context.cacheDir)
+                    clip = file
+                    source.inputStream().use { input ->
+                        input.channel.position(source.length()-size)
+                        file.outputStream().use { input.copyTo(it) }
+                    }
+                    Uri.fromFile(file)
+                } finally { source.delete() }
+            }
+            awaitCancellation()
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+        finally { clip?.delete() }
+    }
+    DisposableEffect(Unit) { onDispose { view?.stopPlayback() } }
+    val source = uri
+    if (failed) Text("视频不可用，请检查相册权限",color = Color.White)
+    else if (source == null) CircularProgressIndicator()
+    else AndroidView(factory = { ctx ->
+        VideoView(ctx).apply {
+            view = this
+            setMediaController(MediaController(ctx))
+            setOnErrorListener { _,_,_ -> failed = true; true }
+            setVideoURI(source)
+            start()
+        }
+    },modifier = Modifier.fillMaxSize())
 }

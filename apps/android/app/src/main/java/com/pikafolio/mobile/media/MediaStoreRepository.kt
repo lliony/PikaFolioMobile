@@ -19,17 +19,22 @@ data class Photo(
     val camera: String = "", val exif: String = "", val logo: String = "",
     val type: String = "JPG", val rating: Int = 0, val flag: Int = 0, val queued: Boolean = false,
     val rotation: Int = 0, val crop: NormalizedRect = fullCrop(), val takenAt: Long = day.toEpochDay() * 86400000L,
-    val width: Int = 960, val height: Int = 720, val catalogId: String = ""
+    val width: Int = 960, val height: Int = 720, val catalogId: String = "",
+    val lens: String = "", val dhash: Long? = null, val video: String? = null,
+    val embedded: Boolean = false, val kind: String = "photo"
 )
 
 class MediaStoreRepository(private val context: Context) {
     val permissions: Array<String> get() = when {
-        Build.VERSION.SDK_INT >= 34 -> arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VISUAL_USER_SELECTED)
-        Build.VERSION.SDK_INT >= 33 -> arrayOf(READ_MEDIA_IMAGES)
+        Build.VERSION.SDK_INT >= 34 -> arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO)
         else -> arrayOf(READ_EXTERNAL_STORAGE)
     }
     fun access(): Access = when {
-        context.checkSelfPermission(permissions.first()) == PERMISSION_GRANTED -> Access.Full
+        context.checkSelfPermission(permissions.first()) == PERMISSION_GRANTED &&
+            (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(READ_MEDIA_VIDEO) == PERMISSION_GRANTED) -> Access.Full
+        Build.VERSION.SDK_INT >= 33 && (context.checkSelfPermission(READ_MEDIA_IMAGES) == PERMISSION_GRANTED ||
+            context.checkSelfPermission(READ_MEDIA_VIDEO) == PERMISSION_GRANTED) -> Access.Selected
         Build.VERSION.SDK_INT >= 34 && context.checkSelfPermission(READ_MEDIA_VISUAL_USER_SELECTED) == PERMISSION_GRANTED -> Access.Selected
         else -> Access.Denied
     }
@@ -37,18 +42,35 @@ class MediaStoreRepository(private val context: Context) {
     // 每次恢复前台重新查询授权范围。无权访问的行不可据此判定被删除。
     suspend fun photos(): List<Photo> = withContext(Dispatchers.IO) {
         if (access() == Access.Denied) return@withContext emptyList()
-        val base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val columns = arrayOf("_id", "_display_name", "datetaken", "date_added", "mime_type", "width", "height", "orientation")
+        val videos = if (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(READ_MEDIA_VIDEO) == PERMISSION_GRANTED ||
+            (Build.VERSION.SDK_INT >= 34 && context.checkSelfPermission(READ_MEDIA_VISUAL_USER_SELECTED) == PERMISSION_GRANTED)) {
+            query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+        } else emptyList()
+        val images = if (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(READ_MEDIA_IMAGES) == PERMISSION_GRANTED ||
+            (Build.VERSION.SDK_INT >= 34 && context.checkSelfPermission(READ_MEDIA_VISUAL_USER_SELECTED) == PERMISSION_GRANTED)) {
+            query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false)
+        } else emptyList()
+        val byStem = videos.groupBy { it.first }
+        images.map { (key,p) ->
+            val clip = byStem[key]?.singleOrNull()?.second
+            if (clip == null) p else p.copy(video = clip.uri, type = "LIVE")
+        } + videos.map { it.second }
+    }
+
+    private fun query(base: android.net.Uri, video: Boolean): List<Pair<String,Photo>> {
+        val columns = arrayOf("_id", "_display_name", "datetaken", "date_added", "mime_type", "width", "height", "orientation","bucket_id")
         val cursor = context.contentResolver.query(base, columns, null, null, "datetaken DESC, _id DESC")
             ?: error("相册暂时不可用")
-        cursor.use {
+        return cursor.use {
             buildList {
                 while (it.moveToNext()) {
                     val millis = if (it.isNull(2)) it.getLong(3) * 1000L else it.getLong(2)
                     val swap = it.getInt(7) % 180 != 0
-                    add(Photo(ContentUris.withAppendedId(base, it.getLong(0)).toString(),
+                    val name = it.getString(1) ?: "照片"
+                    val key = it.getString(8).orEmpty() + "/" + name.substringBeforeLast('.').lowercase()
+                    add(key to Photo(ContentUris.withAppendedId(base, it.getLong(0)).toString(),
                         it.getString(1) ?: "照片", Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate(),
-                        takenAt = millis, width = it.getInt(if (swap) 6 else 5).coerceAtLeast(1),
+                        kind = if (video) "video" else "photo", takenAt = millis, width = it.getInt(if (swap) 6 else 5).coerceAtLeast(1),
                         height = it.getInt(if (swap) 5 else 6).coerceAtLeast(1),
                         type = it.getString(4)?.substringAfter('/')?.uppercase() ?: "照片"))
                 }

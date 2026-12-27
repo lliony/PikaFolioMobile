@@ -3,6 +3,9 @@ use pika_domain::*;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 
+mod extras;
+pub use extras::*;
+const CATALOG_VERSION: u32 = 2;
 pub struct Catalog(Connection);
 #[derive(Default, Clone, Copy)]
 pub enum Sort {
@@ -22,17 +25,22 @@ pub struct Filter {
     pub format: String,
     pub keyword: String,
     pub tags: Vec<i64>,
+    pub hide_rejected: bool,
+    pub camera: Option<String>,
+    pub lens: Option<String>,
+    pub media_kind: Option<String>,
 }
 fn db(err: impl std::fmt::Display) -> PikaError {
     PikaError::Catalog(err.to_string())
 }
-const SELECT: &str = "SELECT id,filename,taken_at,resource,edit FROM assets";
+const SELECT: &str = "SELECT id,filename,taken_at,resource,edit,dhash FROM assets";
 fn decode(row: &rusqlite::Row<'_>) -> Result<Asset> {
     let text = |i: usize| row.get::<_, String>(i).map_err(db);
     let asset = Asset {
         version: SCHEMA_VERSION,
         id: text(0)?.parse().map_err(db)?,
         filename: text(1)?,
+        dhash: row.get(5).map_err(db)?,
         taken_at: row.get(2).map_err(db)?,
         resource: serde_json::from_str(&text(3)?).map_err(db)?,
         edit: serde_json::from_str(&text(4)?).map_err(db)?,
@@ -43,15 +51,14 @@ fn decode(row: &rusqlite::Row<'_>) -> Result<Asset> {
 impl Catalog {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path).map_err(db)?;
+        conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; BEGIN IMMEDIATE;").map_err(db)?;
         let version: u32 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db)?;
-        if version > SCHEMA_VERSION {
+        if version > CATALOG_VERSION {
             return Err(PikaError::Unsupported("图库版本"));
         }
-        conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
- BEGIN IMMEDIATE;
- CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS assets(
  id TEXT PRIMARY KEY NOT NULL,filename TEXT NOT NULL,taken_at INTEGER NOT NULL,
  resource TEXT NOT NULL CHECK(json_valid(resource)),
@@ -66,7 +73,39 @@ impl Catalog {
  CREATE TABLE IF NOT EXISTS tags(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,color TEXT);
  CREATE TABLE IF NOT EXISTS asset_tags(asset_id TEXT NOT NULL REFERENCES assets ON DELETE CASCADE,tag_id INTEGER NOT NULL REFERENCES tags ON DELETE CASCADE,PRIMARY KEY(asset_id,tag_id));
  CREATE TABLE IF NOT EXISTS border_presets(id INTEGER PRIMARY KEY,name TEXT NOT NULL,spec TEXT NOT NULL CHECK(json_valid(spec)));
- PRAGMA user_version=1; COMMIT;").map_err(db)?;
+ CREATE TABLE IF NOT EXISTS quick_history(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,direction TEXT NOT NULL CHECK(direction IN ('send','receive')),
+ peer TEXT NOT NULL,filename TEXT NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>=0),
+ status TEXT NOT NULL CHECK(status IN ('success','failed','cancelled')),error TEXT,created_at INTEGER NOT NULL DEFAULT(unixepoch()));
+ CREATE TRIGGER IF NOT EXISTS keep_recent AFTER INSERT ON quick_history BEGIN
+ DELETE FROM quick_history WHERE id NOT IN (SELECT id FROM quick_history ORDER BY id DESC LIMIT 30); END;").map_err(db)?;
+        if version < CATALOG_VERSION {
+            conn.execute_batch(
+                "ALTER TABLE assets ADD COLUMN dhash INTEGER;
+             ALTER TABLE assets ADD COLUMN camera TEXT;
+             ALTER TABLE assets ADD COLUMN lens TEXT;
+             ALTER TABLE assets ADD COLUMN media_kind TEXT;
+             ALTER TABLE assets ADD COLUMN renamed INTEGER NOT NULL DEFAULT 0;",
+            )
+            .map_err(db)?;
+            let mut rows = conn.prepare("SELECT id,filename FROM assets").map_err(db)?;
+            let mut update = conn
+                .prepare("UPDATE assets SET media_kind=? WHERE id=?")
+                .map_err(db)?;
+            let mut cursor = rows.query([]).map_err(db)?;
+            while let Some(row) = cursor.next().map_err(db)? {
+                let filename: String = row.get(1).map_err(db)?;
+                update
+                    .execute(params![
+                        media_kind(&filename),
+                        row.get::<_, String>(0).map_err(db)?
+                    ])
+                    .map_err(db)?;
+            }
+        }
+        conn.pragma_update(None, "user_version", CATALOG_VERSION)
+            .map_err(db)?;
+        conn.execute_batch("COMMIT;").map_err(db)?;
         Ok(Self(conn))
     }
     /// 返回实际稳定 ID。拒绝用同一个 ID 绑定不同来源。
@@ -75,10 +114,10 @@ impl Catalog {
             return Err(PikaError::Invalid("资产版本或来源"));
         }
         a.edit.validate()?;
-        let id:String=self.0.query_row("INSERT INTO assets(id,filename,taken_at,resource,edit) VALUES(?1,?2,?3,?4,?5)
+        let id:String=self.0.query_row("INSERT INTO assets(id,filename,taken_at,resource,edit,dhash,media_kind) VALUES(?1,?2,?3,?4,?5,?6,?7)
  ON CONFLICT(json_extract(resource,'$.provider'),json_extract(resource,'$.source_id'))
- DO UPDATE SET filename=excluded.filename,taken_at=excluded.taken_at,resource=excluded.resource RETURNING id",
- params![a.id.to_string(),a.filename,a.taken_at,serde_json::to_string(&a.resource).map_err(db)?,serde_json::to_string(&a.edit).map_err(db)?],|r|r.get(0)).map_err(db)?;
+ DO UPDATE SET filename=CASE WHEN renamed OR json_extract(resource,'$.source_id') LIKE 'file:%' THEN filename ELSE excluded.filename END,dhash=coalesce(excluded.dhash,dhash),taken_at=excluded.taken_at,resource=excluded.resource RETURNING id",
+ params![a.id.to_string(),a.filename,a.taken_at,serde_json::to_string(&a.resource).map_err(db)?,serde_json::to_string(&a.edit).map_err(db)?,a.dhash,media_kind(&a.filename)],|r|r.get(0)).map_err(db)?;
         id.parse().map_err(db)
     }
     pub fn get(&self, id: AssetId) -> Result<Asset> {
@@ -103,6 +142,8 @@ impl Catalog {
  OR (lower(?5) IN ('jpg','jpeg') AND (lower(filename) LIKE '%.jpeg' OR lower(filename) LIKE '%.jpg')))
  AND NOT EXISTS (SELECT 1 FROM json_each(?7) t WHERE NOT EXISTS
  (SELECT 1 FROM asset_tags WHERE asset_id=assets.id AND tag_id=t.value))
+ AND (NOT ?8 OR flag<>-1) AND (?9 IS NULL OR camera=?9) AND (?10 IS NULL OR lens=?10)
+ AND (?11 IS NULL OR ?11='all' OR media_kind=?11)
  AND instr(lower(filename),lower(?6))>0 ORDER BY {sort} {order},id")).map_err(db)?;
         let mut rows = stmt
             .query(params![
@@ -112,7 +153,11 @@ impl Catalog {
                 f.collection,
                 f.format.trim().trim_start_matches('.'),
                 f.keyword.trim(),
-                serde_json::to_string(&f.tags).map_err(db)?
+                serde_json::to_string(&f.tags).map_err(db)?,
+                f.hide_rejected,
+                f.camera,
+                f.lens,
+                f.media_kind
             ])
             .map_err(db)?;
         let mut out = Vec::new();
@@ -453,7 +498,7 @@ mod tests {
         let c = Catalog::open(&path).unwrap();
         let count:i32 = c.0.query_row("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('assets','collections','collection_items','tags','asset_tags','border_presets')", [], |r| r.get(0)).unwrap();
         assert_eq!(count, 6);
-        c.0.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+        c.0.pragma_update(None, "user_version", CATALOG_VERSION + 1)
             .unwrap();
         drop(c);
         assert!(matches!(
@@ -464,7 +509,7 @@ mod tests {
             .unwrap()
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, SCHEMA_VERSION + 1);
+        assert_eq!(version, CATALOG_VERSION + 1);
     }
 
     #[test]
@@ -505,5 +550,100 @@ mod tests {
         c.membership(id, a, false).unwrap();
         assert!(c.list(&f).unwrap().is_empty());
         assert!(c.membership(id + 1, a, true).is_err());
+    }
+}
+
+#[cfg(test)]
+mod extension_tests {
+    use super::*;
+    fn photo(name: &str) -> Asset {
+        Asset::new(
+            name.into(),
+            1_700_000_000,
+            Resource {
+                provider: Provider::SandboxImport,
+                source_id: name.into(),
+                availability: Availability::Ready,
+            },
+        )
+    }
+    #[test]
+    fn equipment_filters_and_atomic_rename() {
+        let mut c = Catalog::open(":memory:").unwrap();
+        let a = photo("a.NEF");
+        let id = c.upsert(&a).unwrap();
+        let b = c.upsert(&photo("b.jpg")).unwrap();
+        c.set_metadata(id, "X", "35mm", "raw", Some(-123)).unwrap();
+        c.set_metadata(b, "X", "50mm", "live", None).unwrap();
+        c.set_flag(b, -1).unwrap();
+        assert_eq!(
+            c.list_equipment().unwrap(),
+            (vec!["X".into()], vec!["35mm".into(), "50mm".into()])
+        );
+        let mut f = Filter {
+            camera: Some("X".into()),
+            hide_rejected: true,
+            ..Default::default()
+        };
+        assert_eq!(c.list(&f).unwrap()[0].id, id);
+        assert_eq!(c.list(&f).unwrap().len(), 1);
+        f.lens = Some("50mm".into());
+        assert!(c.list(&f).unwrap().is_empty());
+        f.hide_rejected = false;
+        f.media_kind = Some("live".into());
+        assert_eq!(c.list(&f).unwrap()[0].id, b);
+        f.media_kind = Some("video".into());
+        assert!(c.list(&f).unwrap().is_empty());
+        assert!(c.batch_rename(&[id, AssetId::new_v4()], "test").is_err());
+        assert_eq!(c.get(id).unwrap().filename, a.filename);
+        assert!(c.batch_rename(&[id], "../{name}").is_err());
+        let names = c.batch_rename(&[id, b], "{date}-{name}-{index}").unwrap();
+        assert!(names[0].ends_with("-a-1.NEF") && names[1].ends_with("-b-2.jpg"));
+        let row = c.get(c.upsert(&a).unwrap()).unwrap();
+        assert_eq!(row.filename, names[0]);
+        assert_eq!(row.dhash, Some(-123));
+        assert_eq!(row.resource, a.resource);
+    }
+    #[test]
+    fn migrate_and_trim_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let mut c = Catalog::open(&path).unwrap();
+        let id = c.upsert(&photo("old.jpg")).unwrap();
+        c.set_flag(id, 1).unwrap();
+        c.0.execute_batch("ALTER TABLE assets DROP COLUMN renamed; ALTER TABLE assets DROP COLUMN dhash; ALTER TABLE assets DROP COLUMN camera; ALTER TABLE assets DROP COLUMN lens; ALTER TABLE assets DROP COLUMN media_kind; PRAGMA user_version=1;").unwrap();
+        drop(c);
+        let c = Catalog::open(&path).unwrap();
+        assert_eq!(c.get(id).unwrap().edit.flag, 1);
+        assert_eq!(
+            c.list(&Filter {
+                media_kind: Some("photo".into()),
+                ..Default::default()
+            })
+            .unwrap()
+            .len(),
+            1
+        );
+        for i in 0..35 {
+            c.record_quick_transfer(&Transfer {
+                id: 0,
+                direction: "send".into(),
+                peer: "local".into(),
+                filename: i.to_string(),
+                bytes: 42,
+                status: "cancelled".into(),
+                error: None,
+                created_at: 0,
+            })
+            .unwrap()
+        }
+        drop(c);
+        let c = Catalog::open(&path).unwrap();
+        let rows = c.list_quick_history().unwrap();
+        assert_eq!(rows.len(), 30);
+        assert_eq!(rows[0].filename, "34");
+        assert_eq!(rows[29].filename, "5");
+        c.clear_quick_history().unwrap();
+        assert!(c.list_quick_history().unwrap().is_empty());
     }
 }

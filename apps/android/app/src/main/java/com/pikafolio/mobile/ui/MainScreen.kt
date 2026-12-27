@@ -53,7 +53,27 @@ class StudioState : ViewModel() {
     var members by mutableStateOf(emptySet<String>())
     var filter by mutableIntStateOf(0)
     var error by mutableStateOf("")
-    override fun onCleared() { catalog?.close() }
+    var client by mutableStateOf<uniffi.pika_core.QuickClient?>(null)
+    var online by mutableStateOf(false)
+    var busy by mutableStateOf(false)
+    var sheet by mutableStateOf(false)
+    var delivery by mutableStateOf(uniffi.pika_core.Delivery.ORIGINAL)
+    val sendQueue = mutableStateMapOf<String,Photo>()
+    val failedDownloads = mutableStateMapOf<String,uniffi.pika_core.QuickFile>()
+    val failedUploads = mutableStateMapOf<String,Photo>()
+    var timeline by mutableStateOf(true)
+    var columns by mutableIntStateOf(2)
+    var fill by mutableStateOf(true)
+    var hideRejected by mutableStateOf(false)
+    var collapse by mutableStateOf(true)
+    var camera by mutableStateOf("")
+    var lens by mutableStateOf("")
+    var kind by mutableStateOf("all")
+    fun enqueue(items: List<Photo>) {
+        items.forEach { sendQueue[it.uri] = it }
+        sheet = true
+    }
+    override fun onCleared() { client?.close(); catalog?.close() }
 
     fun select(id: Long?) {
         val db = catalog ?: return
@@ -98,7 +118,7 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
                 overrides.putAll(items)
                 val received = withContext(Dispatchers.IO) {
                     context.filesDir.resolve("received").listFiles().orEmpty()
-                        .filter { it.isFile && !it.name.startsWith(".") }.map { db.importPhoto(receivedPhoto(it)) }
+                        .filter { it.isFile && !it.name.startsWith(".") && db.preference("removed:" + it.name) == null }.map { db.importPhoto(context,receivedPhoto(it)) }
                 }
                 state.received.putAll(received.associateBy { it.uri })
                 state.catalog = db
@@ -112,7 +132,7 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
         }
         suspend fun restore(rows: List<Photo>): List<Photo> = withContext(Dispatchers.IO) {
             val db = state.catalog ?: return@withContext rows
-            rows.map { ensureActive(); db.importPhoto(it) }
+            rows.map { ensureActive(); db.importPhoto(context,it) }
         }
         if (!device) {
             source = try { restore(samples()) } catch (e: CancellationException) { throw e }
@@ -141,7 +161,7 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
         }
     }
     val photos = (state.received.values.toList() + source).map { edits[it.uri] ?: it }
-    val queue = photos.filter { it.queued }
+    val queue = photos.filter { it.queued && it.kind != "video" }
     val update: (Photo) -> Unit = { photo ->
         if (state.catalog == null) edits[photo.uri] = photo
         else state.change {
@@ -151,10 +171,11 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
     }
     if (state.error.isNotEmpty()) AlertDialog(onDismissRequest = { state.error = "" },
         text = { Text(state.error) }, confirmButton = { TextButton({state.error = ""}) { Text("关闭") } })
+    if (state.sheet) QuickTransferSheet(state) { state.sheet = false }
     val current = photos.firstOrNull { it.uri == viewing }
     if (current != null) {
         PikaTheme(true) {
-            ViewerScreen(current, photos, update, { viewing = it.uri }, { viewing = null })
+            ViewerScreen(current, photos, update, { state.enqueue(listOf(current)) }, { viewing = it.uri }, { viewing = null })
         }
         return
     }

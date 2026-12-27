@@ -316,3 +316,28 @@ mod tests {
         }
     }
 }
+
+/// 逐行比较 9×8 灰度缩略图，最高位对应左上角。
+pub fn dhash(image: &DynamicImage) -> i64 {
+    let gray = image
+        .resize_exact(9, 8, imageops::FilterType::Triangle)
+        .to_luma8();
+    gray.as_raw()
+        .as_chunks::<9>()
+        .0
+        .iter()
+        .flat_map(|row| row.windows(2))
+        .fold(0i64, |bits, pair| {
+            (bits << 1) | i64::from(pair[0] > pair[1])
+        })
+}
+
+#[test]
+fn difference_hash() {
+    for (reverse, expected) in [(true, -1), (false, 0)] {
+        let img = image::GrayImage::from_fn(9, 8, |x, _| {
+            image::Luma([if reverse { 8 - x as u8 } else { x as u8 }])
+        });
+        assert_eq!(dhash(&DynamicImage::ImageLuma8(img)), expected)
+    }
+}

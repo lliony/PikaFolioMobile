@@ -169,3 +169,32 @@ public struct StudioTask: Sendable, Equatable, Identifiable {
         return URL(fileURLWithPath: path)
     }
 }
+
+extension PhotoAsset {
+    public func send(to client: QuickClient, catalog: CatalogHandle, border: BorderSpec, delivery: Delivery) async -> Bool {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let job: FrameJob
+            if delivery == .original && systemID != nil {
+                let url = directory.appending(path: "source")
+                if video == true { try await copyVideo(to: url) }
+                else { try originalData().write(to: url) }
+                job = FrameJob(id: id, source: PhotoSource(path: url.path, edits: nativeEdits), frame: nil,
+                               caption: "", watermark: "", outside: false)
+            } else {
+                var frame = try self.job(border, directory: systemID == nil ? nil : directory)
+                frame.id = id
+                job = frame
+            }
+            let name = localIdentifier == nil && systemID == nil ? (filename as NSString).deletingPathExtension + ".jpg" : filename
+            let item = QuickUpload(filename: name, job: job, delivery: delivery)
+            return client.sendBatch(items: [item], directory: directory.path, catalog: catalog).first?.error == nil
+        } catch {
+            try? catalog.recordQuickTransfer(direction: "send", peer: client.peer(), filename: filename,
+                bytes: 0, status: "failed", error: "原文件不可用，请检查授权或网络")
+            return false
+        }
+    }
+}

@@ -27,6 +27,16 @@ fun main(args: Array<String>) {
     check(db.rotate(a.id).rotationDeg.toInt() == 180)
     db.membership(album,a.id,false)
     check(db.search(query).isEmpty())
+    val hash = computeDhash(File("design-demos/assets/photo-kyoto.jpg").readBytes())
+    db.setMetadata(a.id,"Leica","35mm","live",hash)
+    check(db.listEquipment().lenses == listOf("35mm"))
+    check(db.search(query.copy(collection = null,mediaKind = "live",camera = "Leica",hideRejected = true)).single().dhash == hash)
+    check(db.batchRename(listOf(a.id),"{name}-{index}") == listOf("Alpine-1.JPG"))
+    check(groupBursts(listOf(BurstInput("a",1,hash,false,false),BurstInput("b",3,hash,true,false))).single().cover == "b")
+    repeat(31) { db.recordQuickTransfer("send","local","$it.jpg",10uL,"success",null) }
+    check(db.listQuickHistory().size == 30 && db.listQuickHistory().last().filename == "1.jpg")
+    db.clearQuickHistory()
+    check(db.listQuickHistory().isEmpty())
     db.close()
     val frame = FrameSpec(FrameKind.BRAND,8.0,0xffffffffu,2.2,true)
     val sources = listOf("kyoto","alpine","arch").map { PhotoSource("design-demos/assets/photo-$it.jpg",edit) }

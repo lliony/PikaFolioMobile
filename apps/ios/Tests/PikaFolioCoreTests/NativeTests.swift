@@ -12,6 +12,33 @@ final class NativeTests: XCTestCase {
         return url
     }
 
+    @MainActor func testGalleryMetadataRenameAndHistory() async throws {
+        let path = try temp().appending(path: "library.sqlite").path
+        let store = PikaStore(catalogPath: path)
+        await store.indexLocalPhotos()
+        let db = try XCTUnwrap(store.catalog)
+        let first = store.assets[0]
+        let hash = try XCTUnwrap(first.dhash)
+        store.camera = first.exif.camera
+        store.lens = first.exif.lens
+        store.kind = "raw"
+        XCTAssertEqual(store.filteredAssets.map(\.id),[first.id])
+        XCTAssertTrue(try db.listEquipment().cameras.contains(store.camera))
+        store.setFlag(.rejected, for: first.id)
+        store.hideRejected = true
+        XCTAssertTrue(store.filteredAssets.isEmpty)
+        store.resetFilters()
+        store.selectedBatchIds = [first.id]
+        store.rename("旅途-{index}")
+        try db.recordQuickTransfer(direction: "send",peer: "local",filename: "山.jpg",bytes: 42,status: "failed",error: "离线")
+        let again = PikaStore(catalogPath: path)
+        XCTAssertEqual(again.assets[0].filename,"旅途-1.DNG")
+        XCTAssertEqual(again.assets[0].fileURL,first.fileURL)
+        XCTAssertEqual(again.assets[0].dhash,hash)
+        XCTAssertEqual(try again.catalog?.listQuickHistory().first?.error,"离线")
+        XCTAssertNil(again.issue)
+    }
+
     func testTagsPresetsAndCropAfterReopen() throws {
         let path = try temp().appending(path: "library.sqlite").path
         let store = PikaStore(catalogPath: path)

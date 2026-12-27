@@ -121,14 +121,16 @@ public struct PhotoArtPlaceholder: View {
     @State private var image: CGImage?
     let asset: PhotoAsset
 
-    public init(asset: PhotoAsset) {
+    let fill: Bool
+    public init(asset: PhotoAsset, fill: Bool = true) {
         self.asset = asset
+        self.fill = fill
     }
 
     public var body: some View {
         GeometryReader { geo in
             if let image {
-                Image(decorative: image, scale: 1).resizable().scaledToFill()
+                Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: fill ? .fill : .fit)
                     .frame(width: geo.size.width, height: geo.size.height).clipped()
             } else {
                 LinearGradient(colors: [Color(hex: asset.previewHexTop), Color(hex: asset.previewHexBottom)],

@@ -327,6 +327,10 @@ pub fn export_batch(
         })
         .collect()
 }
+pub fn read_photo(input: &Path) -> Result<DynamicImage> {
+    Ok(read(input, &EditState::default(), &CancelToken::default(), false)?.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

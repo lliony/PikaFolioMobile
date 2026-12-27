@@ -70,6 +70,9 @@ public struct PhotoAsset: Identifiable, Codable, Equatable, Sendable {
     public let localIdentifier: String?
     public var takenAt: Int64?
     public var systemID: String?
+    public var dhash: Int64?
+    public var video: Bool?
+    public var live: Bool?
     public var title: String
     public var filename: String
     public var dateDay: String

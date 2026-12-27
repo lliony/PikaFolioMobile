@@ -46,6 +46,7 @@ pub struct LibraryAsset {
     pub filename: String,
     pub taken_at: i64,
     pub edits: AssetEdits,
+    pub dhash: Option<i64>,
 }
 impl From<d::Asset> for LibraryAsset {
     fn from(a: d::Asset) -> Self {
@@ -55,6 +56,7 @@ impl From<d::Asset> for LibraryAsset {
             filename: a.filename,
             taken_at: a.taken_at,
             edits: a.edit.into(),
+            dhash: a.dhash,
         }
     }
 }
@@ -86,11 +88,19 @@ pub struct SearchFilter {
     pub tags: Vec<i64>,
     pub order: OrderBy,
     pub descending: bool,
+    #[uniffi(default = false)]
+    pub hide_rejected: bool,
+    #[uniffi(default=None)]
+    pub camera: Option<String>,
+    #[uniffi(default=None)]
+    pub lens: Option<String>,
+    #[uniffi(default=None)]
+    pub media_kind: Option<String>,
 }
 #[derive(uniffi::Object)]
 pub struct CatalogHandle(Mutex<Catalog>);
 impl CatalogHandle {
-    fn lock(&self) -> Api<MutexGuard<'_, Catalog>> {
+    pub(crate) fn lock(&self) -> Api<MutexGuard<'_, Catalog>> {
         self.0.lock().map_err(|_| CoreError::Io {
             detail: "目录锁异常".into(),
         })
@@ -149,6 +159,10 @@ impl CatalogHandle {
             tags,
             order,
             descending,
+            hide_rejected,
+            camera,
+            lens,
+            media_kind,
         } = filter;
         let sort = match order {
             OrderBy::Date => Sort::TakenAt,
@@ -167,6 +181,10 @@ impl CatalogHandle {
                 tags,
                 sort,
                 descending,
+                hide_rejected,
+                camera,
+                lens,
+                media_kind,
             })?
             .into_iter()
             .map(Into::into)
@@ -239,4 +257,173 @@ impl CatalogHandle {
     pub fn save_preference(&self, name: String, value: String) -> Api<()> {
         Ok(self.lock()?.save_preference(&name, &value)?)
     }
+}
+
+#[derive(uniffi::Record)]
+pub struct Equipment {
+    pub cameras: Vec<String>,
+    pub lenses: Vec<String>,
+}
+#[derive(uniffi::Record)]
+pub struct QuickHistory {
+    pub id: i64,
+    pub direction: String,
+    pub peer: String,
+    pub filename: String,
+    pub bytes: u64,
+    pub status: String,
+    pub error: Option<String>,
+    pub created_at: i64,
+}
+
+#[uniffi::export]
+impl CatalogHandle {
+    pub fn batch_rename(&self, ids: Vec<String>, template: String) -> Api<Vec<String>> {
+        let ids = ids.iter().map(|s| key(s)).collect::<Api<Vec<_>>>()?;
+        Ok(self.lock()?.batch_rename(&ids, &template)?)
+    }
+    pub fn list_equipment(&self) -> Api<Equipment> {
+        let (cameras, lenses) = self.lock()?.list_equipment()?;
+        Ok(Equipment { cameras, lenses })
+    }
+    pub fn set_metadata(
+        &self,
+        id: String,
+        camera: String,
+        lens: String,
+        kind: String,
+        dhash: Option<i64>,
+    ) -> Api<()> {
+        Ok(self
+            .lock()?
+            .set_metadata(key(&id)?, &camera, &lens, &kind, dhash)?)
+    }
+    pub fn record_quick_transfer(
+        &self,
+        direction: String,
+        peer: String,
+        filename: String,
+        bytes: u64,
+        status: String,
+        error: Option<String>,
+    ) -> Api<()> {
+        Ok(self
+            .lock()?
+            .record_quick_transfer(&pika_catalog::Transfer {
+                id: 0,
+                direction,
+                peer,
+                filename,
+                bytes,
+                status,
+                error,
+                created_at: 0,
+            })?)
+    }
+    pub fn list_quick_history(&self) -> Api<Vec<QuickHistory>> {
+        Ok(self
+            .lock()?
+            .list_quick_history()?
+            .into_iter()
+            .map(|t| QuickHistory {
+                id: t.id,
+                direction: t.direction,
+                peer: t.peer,
+                filename: t.filename,
+                bytes: t.bytes,
+                status: t.status,
+                error: t.error,
+                created_at: t.created_at,
+            })
+            .collect())
+    }
+    pub fn clear_quick_history(&self) -> Api<()> {
+        Ok(self.lock()?.clear_quick_history()?)
+    }
+}
+
+#[uniffi::export]
+pub fn media_kind(filename: String) -> String {
+    pika_catalog::media_kind(&filename).into()
+}
+
+#[uniffi::export]
+pub fn compute_dhash(thumbnail: Vec<u8>) -> Api<i64> {
+    if thumbnail.len() > 4 << 20 {
+        return Err(d::PikaError::Invalid("缩略图过大").into());
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(thumbnail))
+        .with_guessed_format()
+        .map_err(d::PikaError::from)?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    reader.limits(limits);
+    Ok(pika_render::dhash(
+        &reader
+            .decode()
+            .map_err(|_| d::PikaError::Invalid("缩略图"))?,
+    ))
+}
+
+#[derive(uniffi::Record)]
+pub struct BurstInput {
+    pub id: String,
+    pub seconds: i64,
+    pub dhash: Option<i64>,
+    pub picked: bool,
+    pub video: bool,
+}
+#[derive(uniffi::Record)]
+pub struct Burst {
+    pub cover: String,
+    pub ids: Vec<String>,
+}
+
+#[uniffi::export]
+pub fn group_bursts(mut assets: Vec<BurstInput>) -> Vec<Burst> {
+    assets.retain(|a| !a.video);
+    assets.sort_by_key(|a| a.seconds);
+    assets
+        .chunk_by(|a, b| {
+            a.seconds.abs_diff(b.seconds) <= 2
+                && a.dhash
+                    .zip(b.dhash)
+                    .is_some_and(|(x, y)| (x ^ y).count_ones() <= 8)
+        })
+        .filter(|part| part.len() >= 2)
+        .map(|part| Burst {
+            cover: part
+                .iter()
+                .find(|a| a.picked)
+                .unwrap_or(&part[0])
+                .id
+                .clone(),
+            ids: part.iter().map(|a| a.id.clone()).collect(),
+        })
+        .collect()
+}
+
+#[test]
+fn bursts_chain_and_split() {
+    let item = |seconds: i64, dhash| BurstInput {
+        id: seconds.to_string(),
+        seconds,
+        dhash: Some(dhash),
+        picked: seconds == 3,
+        video: seconds == 2,
+    };
+    let groups = group_bursts(vec![
+        item(5, 65535),
+        item(1, 0),
+        item(3, 255),
+        item(2, -1),
+        item(6, 0),
+        item(9, 0),
+        item(11, 0),
+    ]);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].ids, ["1", "3", "5"]);
+    assert_eq!(groups[0].cover, "3");
+    assert_eq!(groups[1].cover, "9");
 }

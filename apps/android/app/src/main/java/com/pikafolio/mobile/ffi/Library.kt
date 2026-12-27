@@ -8,10 +8,42 @@ fun Photo.edits(): AssetEdits {
         rating.toUByte(),flag.toByte(),queued,true)
 }
 
-fun CatalogHandle.importPhoto(photo: Photo): Photo {
+suspend fun CatalogHandle.importPhoto(context: android.content.Context, photo: Photo): Photo {
     val item = upsert(photo.uri,photo.name,photo.takenAt,photo.edits())
     val edit = item.edits
-    return photo.copy(catalogId = item.id, rotation = edit.rotationDeg.toInt(), rating = edit.rating.toInt(),
+    val hash = item.dhash ?: if (photo.kind == "video") null else try {
+        val bitmap = CoreBridge.bitmap(context,photo.copy(rotation = 0,crop = com.pikafolio.mobile.media.fullCrop()),96)
+        val bytes = java.io.ByteArrayOutputStream()
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,bytes)
+        computeDhash(bytes.toByteArray())
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (_: Exception) { null }
+    var camera = photo.camera
+    var lens = photo.lens
+    var embedded = false
+    if (photo.kind != "video" && !photo.uri.startsWith("file:///android_asset/")) {
+        runCatching {
+            context.contentResolver.openInputStream(android.net.Uri.parse(photo.uri))?.use {
+                val exif = android.media.ExifInterface(it)
+                camera = exif.getAttribute("Model").orEmpty()
+                lens = exif.getAttribute("LensModel").orEmpty()
+                val xmp = exif.getAttribute("Xmp").orEmpty()
+                embedded = "MotionPhoto" in xmp || "MicroVideoOffset" in xmp
+            }
+        }
+        if (!embedded && photo.uri.startsWith("file:")) embedded = runCatching {
+            inspectMotionPhoto(checkNotNull(android.net.Uri.parse(photo.uri).path)).videoLength > 0uL
+        }.getOrDefault(false)
+    }
+    val kind = when {
+        photo.kind == "video" -> "video"
+        photo.video != null || photo.type == "LIVE" || embedded -> "live"
+        photo.type.contains("RAW") -> "raw"
+        else -> mediaKind(item.filename)
+    }
+    setMetadata(item.id,camera,lens,kind,hash)
+    return photo.copy(catalogId = item.id, name = item.filename, camera = camera, lens = lens, dhash = hash,
+        embedded = embedded, kind = kind, type = if (kind == "live") "LIVE" else photo.type, rotation = edit.rotationDeg.toInt(), rating = edit.rating.toInt(),
         flag = edit.flag.toInt(), queued = edit.queued, crop = edit.crop)
 }
 

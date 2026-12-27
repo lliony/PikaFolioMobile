@@ -1,6 +1,8 @@
 package com.pikafolio.mobile.ui
 
 import uniffi.pika_core.OrderBy
+import uniffi.pika_core.groupBursts
+import uniffi.pika_core.BurstInput
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -32,8 +34,10 @@ fun GalleryScreen(
     val c = Pika.current
     var multi by remember(device) { mutableStateOf(false) }
     var selected by remember(device) { mutableStateOf(setOf<String>()) }
-    var quick by remember { mutableStateOf(false) }
-    if (quick) QuickTransferSheet(state,photos.filter { it.uri in selected }) { quick = false }
+    val tagsOpen = remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(emptySet<String>()) }
+    var dialog by remember { mutableStateOf("") }
+    var template by remember { mutableStateOf("{date}-{index}") }
     val filter = state.filter
     var adding by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -57,7 +61,11 @@ fun GalleryScreen(
         OrderBy.RATING -> compareBy { it.rating }
     }
     val query = state.keyword.trim()
-    val visible = photos.filter {
+    val filtered = photos.filter {
+        (!state.hideRejected || it.flag != -1) &&
+        (state.camera.isEmpty() || state.camera == it.camera) &&
+        (state.lens.isEmpty() || state.lens == it.lens) &&
+        (state.kind == "all" || state.kind == it.kind) &&
         (state.tagIds.isEmpty() || it.catalogId in state.tagged) &&
             (query.isEmpty() || it.name.contains(query,true) || it.location.contains(query,true) || it.camera.contains(query,true))
     }.sortedWith(if (state.descending) comparator.reversed() else comparator).filter { state.album == null || it.uri in state.members }.filter {
@@ -70,6 +78,82 @@ fun GalleryScreen(
             else -> true
         }
     }
+    val bursts = remember(filtered,state.collapse) {
+        if (!state.collapse || !CoreBridge.linked) emptyList() else groupBursts(filtered.map {
+            BurstInput(it.uri,it.takenAt / 1000,it.dhash,it.flag == 1,it.kind == "video")
+        })
+    }
+    val counts = bursts.associate { it.cover to it.ids.size }
+    val hidden = bursts.filter { it.cover !in expanded }.flatMap { it.ids - it.cover }.toSet()
+    val visible = filtered.filterNot { it.uri in hidden }
+    val chosenPhotos = filtered.filter { it.uri in selected }
+    LaunchedEffect(filtered) { selected = chosenPhotos.map { it.uri }.toSet() }
+    if (dialog == "筛选") StudioSheet({ dialog = "" }) {
+        Text("视图与筛选",style = MaterialTheme.typography.titleLarge)
+        Rail {
+            Capsule(if (state.timeline) "时间轴" else "网格") { state.timeline = !state.timeline }
+            Capsule(if (state.fill) "填满" else "完整") { state.fill = !state.fill }
+            (2..4).forEach { n -> Capsule("$n 列",selected = state.columns == n) { state.columns = n } }
+        }
+        Rail {
+            Capsule("隐藏淘汰片",selected = state.hideRejected) { state.hideRejected = !state.hideRejected }
+            Capsule("折叠连拍",selected = state.collapse) { state.collapse = !state.collapse; expanded = emptySet() }
+        }
+        Rail {
+            mapOf("all" to "全部","photo" to "照片","raw" to "RAW","live" to "实况","video" to "视频").forEach { (key,label) ->
+                Capsule(label,selected = state.kind == key) { state.kind = key }
+            }
+        }
+        Rail {
+            Capsule("全部相机",selected = state.camera.isEmpty()) { state.camera = "" }
+            photos.map { it.camera }.filter { it.isNotBlank() }.distinct().sorted().forEach { name ->
+                Capsule(name,selected = state.camera == name) { state.camera = name }
+            }
+        }
+        Rail {
+            Capsule("全部镜头",selected = state.lens.isEmpty()) { state.lens = "" }
+            photos.map { it.lens }.filter { it.isNotBlank() }.distinct().sorted().forEach { name ->
+                Capsule(name,selected = state.lens == name) { state.lens = name }
+            }
+        }
+        Capsule("查看 ${filtered.size} 项",primary = true) { dialog = "" }
+    }
+    if (dialog == "评分") StudioSheet({ dialog = "" }) {
+        Rail { (0..5).forEach { n -> Capsule("$n 星") {
+            chosenPhotos.forEach { update(it.copy(rating = n)) }
+            dialog = ""
+        } } }
+    }
+    if (dialog == "集合") StudioSheet({ dialog = "" }) {
+        Capsule("新建集合") { adding = true; dialog = "" }
+        state.albums.forEach { album ->
+            Capsule("加入 " + album.name) { state.change { db ->
+                chosenPhotos.forEach { db.membership(album.id,it.catalogId,true) }
+                state.select(state.album)
+                selected = emptySet(); dialog = ""
+            } }
+        }
+    }
+    if (dialog == "模板重命名" || dialog == "移除导入") {
+        val rename = dialog == "模板重命名"
+        val imports = chosenPhotos.filter { it.uri in state.received }
+        AlertDialog(onDismissRequest = { dialog = "" },title = { Text(dialog) },text = {
+            if (rename) OutlinedTextField(template,{ template = it },singleLine = true,label = { Text("{date}-{name}-{index}") })
+            else Text("从图库移除 ${imports.size} 项本地导入记录，保留文件和系统相册。")
+        },dismissButton = { TextButton({ dialog = "" }) { Text("取消") } },
+            confirmButton = { TextButton(enabled = if (rename) template.isNotBlank() else imports.isNotEmpty(), onClick = {
+                state.change { db ->
+                    if (rename) {
+                        val names = db.batchRename(chosenPhotos.map { it.catalogId },template)
+                        chosenPhotos.zip(names).forEach { (photo,newName) -> state.edits[photo.uri] = photo.copy(name = newName) }
+                    } else imports.forEach { p ->
+                        db.savePreference("removed:" + p.uri.substringAfterLast('/'),"1")
+                        state.received.remove(p.uri); state.sendQueue.remove(p.uri); state.failedUploads.remove(p.uri)
+                    }
+                    selected = emptySet(); dialog = ""
+                }
+            }) { Text("确定") } })
+    }
     BackHandler(multi) { multi = false; selected = emptySet() }
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
@@ -79,18 +163,26 @@ fun GalleryScreen(
                 Text("PikaFolio", fontFamily = FontFamily.Serif, fontSize = 23.sp, color = c.text, fontWeight = FontWeight.SemiBold)
                 Text("${if (device) "系统相册" else "示例画册"} · ${photos.size} 张", color = c.secondary, fontSize = 12.sp)
             }
-            IconButton({ quick = true }) { Icon(Icons.Outlined.SwapHoriz,"局域网快传",tint = c.accent) }
+            IconButton({ state.enqueue(chosenPhotos) }) {
+                Box {
+                    Icon(Icons.Outlined.SwapHoriz,"局域网快传",tint = c.accent)
+                    if (state.busy) CircularProgressIndicator(Modifier.size(12.dp).align(Alignment.TopEnd))
+                    else if (state.online) Box(Modifier.size(8.dp).align(Alignment.TopEnd).background(c.keep,CircleShape))
+                }
+            }
             var settings by remember { mutableStateOf(false) }
             IconButton({ settings = true }) { Icon(Icons.Outlined.Settings,"设置", tint = c.accent) }
             if (settings) SettingsSheet(dark,theme) { settings = false }
             Capsule(if (multi) "完成" else "多选", selected = multi) { multi = !multi; selected = emptySet() }
         }
-        SearchTools(state,photos.filter { it.uri in selected }) { selected = emptySet() }
+        SearchTools(state,chosenPhotos,tagsOpen) { selected = emptySet() }
         if (device) Rail {
             Text(message.ifEmpty { "系统相册" }, fontSize = 12.sp, color = c.secondary)
             Capsule("管理授权", onClick = permissions)
         }
         Rail {
+            Capsule("视图与筛选",selected = state.hideRejected || state.kind != "all" || state.camera.isNotEmpty() || state.lens.isNotEmpty()) { dialog = "筛选" }
+            if (multi) Capsule("全选") { selected = filtered.map { it.uri }.toSet() }
             listOf("全部", "留旗", "四星+", "待导出", "RAW+JPG", "器材").forEachIndexed { i, label ->
                 Capsule(label, selected = filter == i) { state.filter = i; state.change { it.savePreference("filter",i.toString()) } }
             }
@@ -117,7 +209,7 @@ fun GalleryScreen(
             if (visible.isEmpty()) Text("暂无照片 · 切换筛选或画册", Modifier.align(Alignment.Center), color = c.secondary)
             LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = if (multi) 78.dp else 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                visible.groupBy { if (state.sort == OrderBy.DATE) it.day else null }.forEach { (date, group) ->
+                visible.groupBy { if (state.timeline) it.day else null }.forEach { (date, group) ->
                     if (date != null) item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("%02d".format(date.dayOfMonth), fontSize = 42.sp, fontFamily = FontFamily.Serif, color = c.text)
@@ -126,43 +218,55 @@ fun GalleryScreen(
                             Text(group.first().location, fontSize = 13.sp, color = c.secondary)
                         }
                     }
-                    val rows = listOf(group.take(1)) + group.drop(1).chunked(2)
-                    itemsIndexed(rows) { index, row ->
+                    val rows = group.chunked(state.columns)
+                    items(rows) { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { p ->
                                 val chosen = p.uri in selected
-                                val shape = RoundedCornerShape(if (index == 0) 16.dp else 14.dp)
-                                Box(Modifier.weight(1f).aspectRatio(if (index == 0) 1.57f else 1.08f).clip(shape)
+                                val shape = RoundedCornerShape(12.dp)
+                                Box(Modifier.weight(1f).aspectRatio(1.08f).clip(shape)
                                     .background(c.subtle).then(if (chosen) Modifier.border(3.dp,c.accent,shape) else Modifier)
                                     .clickable {
                                         if (!multi) open(p)
                                         else selected = if (chosen) selected - p.uri else selected + p.uri
                                     }) {
-                                    AsyncImage(p.uri,p.name,Modifier.fillMaxSize(),contentScale = ContentScale.Crop)
-                                    if (p.queued) Icon(Icons.Outlined.Check,"待导出",Modifier.padding(9.dp)
+                                    MediaThumbnail(p,Modifier.fillMaxSize(),state.fill)
+                                    if (p.kind == "video") Icon(Icons.Outlined.PlayArrow,"播放视频",Modifier.align(Alignment.Center)
+                                        .background(Color.Black.copy(.5f),CircleShape).padding(5.dp),Color.White)
+                                    counts[p.uri]?.let { n ->
+                                        Text(if (p.uri in expanded) "收起" else "连拍 $n",Modifier.align(Alignment.Center)
+                                            .background(Color.Black.copy(.7f),Pill).clickable {
+                                                expanded = if (p.uri in expanded) expanded - p.uri else expanded + p.uri
+                                            }.padding(6.dp),color = Color.White,fontSize = 12.sp)
+                                    }
+                                    if (p.queued && state.columns < 4) Icon(Icons.Outlined.Check,"待导出",Modifier.padding(9.dp)
                                         .background(c.accent,CircleShape).padding(4.dp).size(15.dp), c.onAccent)
-                                    Text(if (filter == 5) p.camera else p.type, Modifier.align(Alignment.TopEnd).padding(9.dp)
+                                    if (state.columns < 4) Text(if (filter == 5) p.camera else p.type, Modifier.align(Alignment.TopEnd).padding(9.dp)
                                         .background(Color.Black.copy(.56f),Pill).padding(horizontal = 8.dp, vertical = 3.dp),
-                                        fontSize = 10.sp, color = Color.White)
-                                    if (chosen || p.rating > 0 || p.flag != 0) Row(Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color.Black.copy(.55f),Pill)
+                                        fontSize = 10.sp, color = Color.White,maxLines = 1)
+                                    if (state.columns < 4 && (chosen || p.rating > 0 || p.flag != 0)) Row(Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color.Black.copy(.55f),Pill)
                                         .padding(horizontal = 6.dp, vertical = 3.dp)) {
-                                        repeat(p.rating) { Icon(Icons.Outlined.Star,null, Modifier.size(14.dp), Color(0xFFDDBD8B)) }
+                                        if (state.columns == 3 && p.rating > 0) Text("${p.rating}★",fontSize = 10.sp,color = Color(0xFFDDBD8B))
+                                        else repeat(p.rating) { Icon(Icons.Outlined.Star,null, Modifier.size(14.dp), Color(0xFFDDBD8B)) }
                                         if (p.flag != 0) Icon(if (p.flag > 0) Icons.Outlined.Flag else Icons.Outlined.Close,
                                             if (p.flag > 0) "留旗" else "弃旗", Modifier.size(15.dp), if (p.flag > 0) Color(0xFF6CD3A1) else Color(0xFFFF817A))
-                                        if (chosen) Text(" 已选", fontSize = 11.sp, color = Color.White)
+                                        if (chosen && state.columns == 2) Text(" 已选", fontSize = 11.sp, color = Color.White)
                                     }
                                 }
                             }
-                            if (index > 0 && row.size == 1) Spacer(Modifier.weight(1f))
+                            repeat(state.columns - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
             }
             if (multi && selected.isNotEmpty()) Row(Modifier.align(Alignment.BottomCenter).padding(8.dp)
-                .background(Color(0xFF191715),Pill).padding(9.dp), Arrangement.spacedBy(8.dp)) {
+                .background(c.surface,Pill).horizontalScroll(rememberScrollState()).padding(9.dp), Arrangement.spacedBy(8.dp)) {
+                Capsule("快传 · ${chosenPhotos.size}",primary = true) { state.enqueue(chosenPhotos) }
+                Capsule("打标") { tagsOpen.value = true }
+                listOf("评分","集合","模板重命名","移除导入").forEach { action -> Capsule(action) { dialog = action } }
                 listOf("留旗","加入导出").forEachIndexed { i, label ->
                     Capsule("$label · ${selected.size}") {
-                        photos.filter { it.uri in selected }.forEach { update(if (i == 0) it.copy(flag = 1) else it.copy(queued = true)) }
+                        photos.filter { it.uri in selected }.forEach { update(if (i == 0) it.copy(flag = 1) else it.copy(queued = it.kind != "video")) }
                         selected = emptySet()
                         multi = false
                     }
@@ -170,4 +274,20 @@ fun GalleryScreen(
             }
         }
     }
+}
+
+@Composable
+internal fun MediaThumbnail(photo: Photo, modifier: Modifier, fill: Boolean) {
+    val scale = if (fill) ContentScale.Crop else ContentScale.Fit
+    if (photo.kind == "video") {
+        val resolver = LocalContext.current.contentResolver
+        key(photo.uri) {
+            val still by produceState<android.graphics.Bitmap?>(null) {
+                value = withContext(Dispatchers.IO) {
+                    runCatching { resolver.loadThumbnail(android.net.Uri.parse(photo.uri),android.util.Size(512,512),null) }.getOrNull()
+                }
+            }
+            AsyncImage(still,photo.name,modifier,contentScale = scale)
+        }
+    } else AsyncImage(photo.uri,photo.name,modifier,contentScale = scale)
 }
