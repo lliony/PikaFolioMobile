@@ -39,7 +39,14 @@ extension PhotoAsset {
         else { throw StudioIssue.missing }
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         guard let normalized = context.makeImage() else { throw StudioIssue.missing }
-        CGImageDestinationAddImage(dest, normalized, nil)
+        var metadata: [CFString:Any] = [kCGImagePropertyOrientation: 1]
+        for key in [kCGImagePropertyExifDictionary, kCGImagePropertyGPSDictionary, kCGImagePropertyTIFFDictionary] {
+            metadata[key] = attrs?[key]
+        }
+        var tiffInfo = tiff ?? [:]
+        tiffInfo[kCGImagePropertyTIFFOrientation] = 1
+        metadata[kCGImagePropertyTIFFDictionary] = tiffInfo
+        CGImageDestinationAddImage(dest, normalized, metadata as CFDictionary)
         guard CGImageDestinationFinalize(dest) else {
             try? FileManager.default.removeItem(at: file)
             throw StudioIssue.render("导入失败，请检查剩余空间")

@@ -35,6 +35,18 @@ fun main(args: Array<String>) {
     check(plan == computeCollagePlan(3u,grid))
     check(ImageIO.read(path).width == 640)
     renderCollageToFile(sources,dir.resolve("magazine.png").path,grid.copy(kind = CollageKind.MAGAZINE),FileFormat.PNG,92u,token)
+    val clean = frame.copy(kind = FrameKind.NONE,captionEnabled = false)
+    val plain = FrameJob("clean",sources[0],null,"","",false)
+    val tiffs = exportBatch(listOf(plain),dir.path,clean,OutputSpec(FileFormat.TIFF16,92u,320u,
+        preserveExif = false,adobeRgb = true),null,token)
+    check(tiffs.single().outputPath != null)
+    tagLivePhotoStill(sources[0].path,dir.resolve("live.jpg").path,"Pika-P3")
+    System.getenv("PIKA_TEST_MP4")?.let { clip ->
+        val motion = dir.resolve("motion.jpg")
+        packMotionPhoto(sources[0].path,clip,motion.path,500000L)
+        val info = inspectMotionPhoto(motion.path)
+        check(info.presentationTimestampUs == 500000L && info.videoLength == File(clip).length().toULong())
+    }
     token.cancel()
     check(exportBatch(jobs,dir.path,frame,opts,null,token).all { it.failure != null })
     token.close()

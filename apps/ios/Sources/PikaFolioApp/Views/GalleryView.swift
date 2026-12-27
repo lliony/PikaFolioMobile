@@ -5,6 +5,7 @@ import PikaFolioCore
 public struct GalleryView: View {
     @Bindable var store: PikaStore
     @State private var title = ""
+    @State private var quick = false
     @State private var creating = false
     @State private var selection: [PhotosPickerItem] = []
     @State private var importing = false
@@ -53,6 +54,7 @@ public struct GalleryView: View {
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.78), value: store.isMultiSelect)
+        .sheet(isPresented: $quick) { QuickTransferView(store: store).presentationDetents([.medium,.large]) }
         .alert("新建集合", isPresented: $creating) {
             TextField("名称", text: $title)
             Button("创建") { store.createCollection(title); title = "" }
@@ -92,6 +94,8 @@ public struct GalleryView: View {
                     .foregroundStyle(p.textSub)
             }
             Spacer()
+            Button { quick = true } label: { Image(systemName: "arrow.left.arrow.right.circle").foregroundStyle(p.accent) }
+                .accessibilityLabel("局域网快传")
             PhotosPicker(selection: $selection, maxSelectionCount: 20, matching: .images) {
                 Image(systemName: importing ? "hourglass" : "photo.badge.plus").foregroundStyle(p.accent)
             }.disabled(importing).accessibilityLabel("从系统照片导入")

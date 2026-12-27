@@ -58,6 +58,7 @@ fun ExportStudioScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var importError by remember { mutableStateOf<String?>(null) }
+    var pickingMask by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             importError = null
@@ -82,7 +83,8 @@ fun ExportStudioScreen(
                         file.path
                     } catch (e: Exception) { file.delete(); throw e }
                 }
-                change(mat.copy(png = path,watermark = ""))
+                if (pickingMask) overrides[photo.uri] = mat.copy(mask = path)
+                else change(mat.copy(png = path,watermark = ""))
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { importError = "请选择不超过 10 MiB、1600 万像素的 PNG" }
         }
@@ -135,6 +137,13 @@ fun ExportStudioScreen(
             }
         } else {
             Rail {
+                if (mat.kind == FrameKind.POPOUT) {
+                    Capsule(if (mat.mask == null) "导入主体蒙版" else "移除蒙版") {
+                        if (mat.mask == null) { pickingMask = true; picker.launch("image/png") }
+                        else change(mat.copy(mask = null))
+                    }
+                    importError?.let { Text(it,color = c.reject) }
+                }
                 Capsule("旋转") { update(photo.rotated()) }
                 Capsule(if (photo.square) "裁切 1:1" else "原图") { update(photo.copy(square = !photo.square)) }
                 Capsule(if (local) "单图覆写" else "全局生效", selected = local) {
@@ -183,7 +192,7 @@ fun ExportStudioScreen(
                                 change(mat.copy(png = null,watermark = if (mat.watermark.isBlank()) "PikaFolio" else ""))
                             }
                             Capsule(if (mat.png == null) "导入 PNG" else "移除 PNG",selected = mat.png != null) {
-                                if (mat.png == null) picker.launch("image/png") else change(mat.copy(png = null))
+                                if (mat.png == null) { pickingMask = false; picker.launch("image/png") } else change(mat.copy(png = null))
                             }
                             Capsule(if (mat.outside) "框外" else "照片内",selected = mat.outside) { change(mat.copy(outside = !mat.outside)) }
                         }
@@ -280,6 +289,14 @@ private fun OutputSheet(queue: List<Photo>, layout: CollageKind?, mat: (Photo) -
     val scope = rememberCoroutineScope()
     var edge by remember { mutableIntStateOf(2048) }
     var format by remember { mutableStateOf(FileFormat.JPG) }
+    val clean = layout == null && queue.all { p ->
+        val item = mat(p)
+        item.kind == FrameKind.NONE && !item.caption && item.png == null && item.watermark.isEmpty()
+    }
+    var preserve by remember { mutableStateOf(true) }
+    var adobe by remember { mutableStateOf(false) }
+    var clip by remember { mutableStateOf<android.net.Uri?>(null) }
+    val pickMovie = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { clip = it }
     var p3 by remember { mutableStateOf(false) }
     var quality by remember { mutableFloatStateOf(92f) }
     var running by remember { mutableStateOf(false) }
@@ -294,13 +311,40 @@ private fun OutputSheet(queue: List<Photo>, layout: CollageKind?, mat: (Photo) -
         Text("输出设置",fontSize = 21.sp)
         if (done == 0 && !running) {
             Rail { listOf(1080,2048,4096).forEach { Capsule("$it px",selected = edge==it) { edge=it } } }
-            Rail { FileFormat.entries.filter { layout == null || it != FileFormat.WEBP }.forEach { Capsule(it.name,selected = it==format) { format=it } } }
+            Rail {
+                FileFormat.entries.filter { when(it) {
+                    FileFormat.TIFF16 -> clean
+                    FileFormat.WEBP -> layout == null
+                    else -> true
+                } }.forEach {
+                    Capsule(if (it == FileFormat.TIFF16) "16-bit TIFF" else it.name,selected = it==format) {
+                        format=it
+                        adobe = false
+                        clip = null
+                    }
+                }
+            }
+            if (layout == null && format != FileFormat.TIFF16) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("保留 EXIF（可能含位置）",Modifier.weight(1f))
+                    Switch(preserve,{ preserve = it })
+                }
+            }
+            if (queue.size == 1 && layout == null && format == FileFormat.JPG) {
+                Capsule(if (clip == null) "动态照片 · 选择 MP4" else "移除配对视频") {
+                    if (clip == null) pickMovie.launch("video/mp4") else clip = null
+                }
+            }
             if (format == FileFormat.JPG) {
                 Text("JPG 质量   ${quality.roundToInt()}", fontSize = 13.sp)
                 Slider(quality,{ quality=it },valueRange = 50f..100f)
             }
             if (layout == null) Capsule("文字或 PNG 水印", onClick = editWatermark)
-            Rail { Capsule("sRGB",selected = !p3) { p3 = false }; Capsule("Display P3",selected = p3) { p3 = true } }
+            Rail {
+                Capsule("sRGB",selected = !p3 && !adobe) { p3 = false; adobe = false }
+                Capsule("Display P3",selected = p3 && !adobe) { p3 = true; adobe = false }
+                if (format == FileFormat.TIFF16) Capsule("Adobe RGB",selected = adobe) { adobe = true; p3 = false }
+            }
         }
         if (running || done > 0) LinearProgressIndicator(progress = { done.toFloat()/items.size },modifier = Modifier.fillMaxWidth())
         if (status.isNotEmpty()) Text(status)
@@ -321,7 +365,7 @@ private fun OutputSheet(queue: List<Photo>, layout: CollageKind?, mat: (Photo) -
                             if (completed.containsKey(p.uri)) continue
                             if (cancelled) break
                             try {
-                                CoreBridge.render(context,batch,mat(p),layout,edge,format,quality.roundToInt(),active,false,p3)
+                                CoreBridge.render(context,batch,mat(p),layout,edge,format,quality.roundToInt(),active,false,p3,preserve,adobe,clip)
                                 completed[p.uri] = true
                                 failures.remove(p.uri)
                             } catch (e: CancellationException) { throw e }

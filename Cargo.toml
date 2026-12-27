@@ -10,6 +10,6 @@ edition = "2021"
 pika-domain = { path = "crates/domain" }
 pika-render = { path = "crates/render" }
 pika-export = { path = "crates/export" }
-image = { version = "0.25.10", default-features = false, features = ["jpeg","png","webp"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg","png","webp","tiff"] }
 tempfile = "3"
 thiserror = "2"

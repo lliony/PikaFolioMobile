@@ -29,3 +29,19 @@ var magazine = spec
 magazine.kind = .magazine
 _ = try renderCollageToFile(sources: sources,outputPath: dir.appendingPathComponent("magazine.png").path,
                             spec: magazine,format: .png,jpegQuality: 92,token: token)
+
+let clean = FrameSpec(kind: .none,widthPercent: 0,rgba: 0xffffffff,bottomRatio: 1,captionEnabled: false)
+let plain = FrameJob(id: "clean",source: sources[0],frame: nil,caption: "",watermark: "",outside: false)
+let tiffs = try exportBatch(jobs: [plain],directory: dir.path,global: clean,
+                            output: .init(format: .tiff16,jpegQuality: 92,longEdge: 320,preserveExif: false,adobeRgb: true),
+                            previous: nil,token: token)
+precondition(tiffs[0].outputPath != nil)
+let tagged = dir.appending(path: "live.jpg")
+try tagLivePhotoStill(jpegPath: sources[0].path,outputPath: tagged.path,assetIdentifier: "Pika-P3")
+if let clip = ProcessInfo.processInfo.environment["PIKA_TEST_MP4"] {
+    let motion = dir.appending(path: "motion.jpg")
+    try packMotionPhoto(jpegPath: sources[0].path,mp4Path: clip,outputPath: motion.path,presentationTimestampUs: 500000)
+    let info = try inspectMotionPhoto(path: motion.path)
+    precondition(info.presentationTimestampUs == 500000 && info.videoLength > 0)
+}
+print("Swift TIFF 与配对标识通过")

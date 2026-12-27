@@ -1,11 +1,13 @@
 import SwiftUI
 import Photos
+import UniformTypeIdentifiers
 import PikaFolioCore
 import PikaNative
 
 struct NativePreview: View {
     let job: StudioTask
     @State private var image: CGImage?
+    @State private var fallback = false
     @State private var problem: String?
 
     var body: some View {
@@ -16,7 +18,11 @@ struct NativePreview: View {
                     .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
             } else { ProgressView() }
         }
+        .overlay(alignment: .bottom) {
+            if fallback { Text("未检测到主体，已使用悬框").font(.caption).padding(6).background(.thinMaterial, in: Capsule()) }
+        }
         .task(id: job) {
+            fallback = false
             problem = nil
             if let issue = job.countIssue {
                 problem = issue
@@ -29,16 +35,17 @@ struct NativePreview: View {
                     try await Task.detached(priority: .userInitiated) {
                         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
                         defer { try? FileManager.default.removeItem(at: dir) }
-                        let url = try job.render(into: dir, edge: 1080, png: true, token: token)
+                        var missing = false
+                        let url = try job.render(into: dir, edge: 1080, png: true, token: token, preserveExif: false) { missing = true }
                         // SwiftUI 可能延迟显示，清理临时目录前完成解码。
                         let data = try Data(contentsOf: url)
                         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
                               let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately:true] as CFDictionary) else { throw StudioIssue.missing }
-                        return image
+                        return (image, missing)
                     }.value
                 } onCancel: { token.cancel() }
                 try Task.checkCancellation()
-                image = result
+                (image, fallback) = result
             } catch { if !Task.isCancelled { problem = error.localizedDescription } }
         }
     }
@@ -50,6 +57,11 @@ struct StudioOutput: View {
     var editWatermark: () -> Void = {}
     @State private var format = FileFormat.jpg
     @State private var p3 = false
+    @State private var adobe = false
+    @State private var preserve = true
+    @State private var pickVideo = false
+    @State private var video: URL?
+    private var fileOutput: Bool { format == .webp || format == .tiff16 }
     @State private var files: [URL] = []
     @State private var directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     @State private var edge: UInt32 = 2048
@@ -68,10 +80,20 @@ struct StudioOutput: View {
                     Text("JPG 92%").tag(FileFormat.jpg)
                     Text("PNG").tag(FileFormat.png)
                     if jobs.first?.layout == nil { Text("WebP").tag(FileFormat.webp) }
+                    if jobs.allSatisfy(\.isClean) { Text("16-bit TIFF").tag(FileFormat.tiff16) }
                 }
-                Picker("色彩空间", selection: $p3) {
+                if format == .tiff16 { Toggle("Adobe RGB", isOn: $adobe) }
+                if !adobe { Picker("色彩空间", selection: $p3) {
                     Text("sRGB").tag(false)
                     Text("Display P3").tag(true)
+                } }
+                if jobs.first?.layout == nil && format != .tiff16 {
+                    Toggle("保留 EXIF（可能含位置）", isOn: $preserve)
+                }
+                if jobs.count == 1 && jobs.first?.layout == nil && format == .jpg {
+                    Button(video == nil ? "为实况照片选择配对视频" : "移除配对视频") {
+                        if video == nil { pickVideo = true } else { video = nil }
+                    }
                 }
                 Picker("长边", selection: $edge) {
                     ForEach([UInt32(1080),2048,4096], id: \.self) { value in Text("\(value) px").tag(value) }
@@ -80,14 +102,14 @@ struct StudioOutput: View {
             if jobs.first?.layout == nil && active == nil && completed.isEmpty {
                 Button("文字或 PNG 水印", action: editWatermark).buttonStyle(.bordered).buttonBorderShape(.capsule)
             }
-            Text(format == .webp ? "生成后请分享或存储到文件" : "新副本不保留 EXIF").font(.caption).foregroundStyle(palette.textSub)
+            Text(fileOutput ? "生成后请分享或存储到文件" : (preserve && jobs.first?.layout == nil ? "保留可用拍摄信息" : "新副本不保留 EXIF")).font(.caption).foregroundStyle(palette.textSub)
             ProgressView(value: Double(completed.count), total: Double(max(1,jobs.count)))
             ScrollView {
                 ForEach(jobs) { job in
                     HStack {
                         Text(job.layout == nil ? job.assets.first?.filename ?? "" : "拼图").lineLimit(1)
                         Spacer()
-                        Text(completed.contains(job.id) ? (format == .webp ? "已生成" : "已保存") : failures[job.id] ?? "待处理")
+                        Text(completed.contains(job.id) ? (fileOutput ? "已生成" : "已保存") : failures[job.id] ?? "待处理")
                             .foregroundStyle(failures[job.id] == nil ? palette.keep : palette.reject)
                     }.font(.caption)
                 }
@@ -96,7 +118,7 @@ struct StudioOutput: View {
             if let active {
                 Button("取消导出") { cancelled = true; active.cancel(); operation?.cancel() }
             } else if completed.count == jobs.count {
-                Button(format == .webp ? "关闭" : "已保存至系统相册 · 完成") { dismiss() }
+                Button(fileOutput ? "关闭" : "已保存至系统相册 · 完成") { dismiss() }
             } else {
                 PikaPrimaryPillButton(title: failures.isEmpty && !cancelled ? "开始导出" : "重试未保存项",
                                       systemImage: "square.and.arrow.up", palette: palette) {
@@ -109,12 +131,16 @@ struct StudioOutput: View {
         }
         .padding(20).tint(palette.accent).foregroundStyle(palette.text)
         .background(palette.surface.ignoresSafeArea()).interactiveDismissDisabled(active != nil)
+        .onChange(of: format) { _, _ in adobe = false; video = nil }
+        .fileImporter(isPresented: $pickVideo, allowedContentTypes: [.movie]) { result in
+            if let url = try? result.get() { video = url }
+        }
         .onDisappear { try? FileManager.default.removeItem(at: directory) }
     }
 
     @MainActor private func run(_ token: ExportToken) async {
         defer { active = nil; operation = nil }
-        let access: PHAuthorizationStatus = format == .webp ? .authorized : await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        let access: PHAuthorizationStatus = fileOutput ? .authorized : await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard access == .authorized || access == .limited else {
             for job in jobs where !completed.contains(job.id) { failures[job.id] = "请在设置中授权添加照片" }
             return
@@ -122,14 +148,16 @@ struct StudioOutput: View {
         for job in jobs where !completed.contains(job.id) {
             if cancelled { return }
             do {
-                if format == .webp {
-                    let destination = directory, size = edge, wide = p3
+                if fileOutput {
+                    let destination = directory, size = edge, wide = p3, keep = preserve, useTiff = format == .tiff16, useAdobe = adobe
                     let file = try await Task.detached {
-                        try job.render(into: destination, edge: size, png: false, token: token, displayP3: wide, webp: true)
+                        try job.render(into: destination, edge: size, png: false, token: token, displayP3: wide, webp: !useTiff, preserveExif: keep, tiff: useTiff, adobe: useAdobe)
                     }.value
                     files.append(file)
                 } else {
-                    try await job.publish(edge: edge, png: format == .png, token: token, displayP3: p3)
+                    let access = video?.startAccessingSecurityScopedResource() ?? false
+                    defer { if access { video?.stopAccessingSecurityScopedResource() } }
+                    try await job.publish(edge: edge, png: format == .png, token: token, displayP3: p3, preserveExif: preserve, liveVideo: video)
                 }
                 completed.insert(job.id)
                 failures.removeValue(forKey: job.id)

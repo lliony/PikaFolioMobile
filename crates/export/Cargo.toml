@@ -9,3 +9,4 @@ image.workspace = true
 pika-render.workspace = true
 tempfile.workspace = true
 moxcms = "0.8.2"
+tiff = {version="0.11",default-features=false}

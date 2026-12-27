@@ -51,6 +51,7 @@ class StudioState : ViewModel() {
         try { catalog?.let(block) }
         catch (_: Exception) { error = "目录更新失败，请重试" }
     }
+    val received = mutableStateMapOf<String,Photo>()
     val edits = mutableStateMapOf<String, Photo>()
     val global = mutableStateOf(Mat())
     val overrides = mutableStateMapOf<String, Mat>()
@@ -81,6 +82,11 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
                 val (base,items) = db.loadFrames()
                 global.value = base
                 overrides.putAll(items)
+                val received = withContext(Dispatchers.IO) {
+                    context.filesDir.resolve("received").listFiles().orEmpty()
+                        .filter { it.isFile && !it.name.startsWith(".") }.map { db.importPhoto(receivedPhoto(it)) }
+                }
+                state.received.putAll(received.associateBy { it.uri })
                 state.catalog = db
                 state.filter = db.preference("filter")?.toIntOrNull() ?: 0
                 state.albums = db.collections()
@@ -118,7 +124,7 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
             catch (_: Exception) { state.error = "边框设置保存失败" }
         }
     }
-    val photos = source.map { edits[it.uri] ?: it }
+    val photos = (state.received.values.toList() + source).map { edits[it.uri] ?: it }
     val queue = photos.filter { it.queued }
     val update: (Photo) -> Unit = { photo ->
         if (state.catalog == null) edits[photo.uri] = photo

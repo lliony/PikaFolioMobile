@@ -90,3 +90,86 @@ final class NativeTests: XCTestCase {
         XCTAssertTrue(try run(nil,cancelled).allSatisfy { $0.failure != nil })
     }
 }
+
+extension NativeTests {
+    func testCleanTIFFAndPairing() throws {
+        let store = PikaStore()
+        let dir = try temp()
+        XCTAssertThrowsError(try store.work()[0].render(into: dir, edge: 240, png: false, token: ExportToken(), tiff: true))
+        store.globalBorderSpec.type = .none
+        store.globalBorderSpec.showCaption = false
+        let job = store.work()[0]
+        let file = try job.render(into: dir, edge: 240, png: false, token: ExportToken(), tiff: true, adobe: true)
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(file as CFURL, nil))
+        let cg = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(cg.bitsPerComponent, 16)
+        let photo = try job.render(into: dir, edge: 240, png: false, token: ExportToken(), preserveExif: false)
+        let identifier = UUID().uuidString
+        let still = dir.appending(path: "live.jpg")
+        try LivePhotoExporter.makeStill(photo, output: still, identifier: identifier)
+        let tagged = try XCTUnwrap(CGImageSourceCreateWithURL(still as CFURL,nil))
+        let props = CGImageSourceCopyPropertiesAtIndex(tagged, 0, nil) as? [CFString:Any]
+        let apple = props?[kCGImagePropertyMakerAppleDictionary] as? [String:Any]
+        XCTAssertEqual(apple?["17"] as? String,identifier)
+    }
+}
+
+import AVFoundation
+extension NativeTests {
+    func testPairedMovieMetadata() async throws {
+        let dir = try temp()
+        let file = dir.appending(path: "source.mov")
+        let writer = try AVAssetWriter(outputURL: file, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 160, AVVideoHeightKey: 120
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        var pixels: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 160, 120, kCVPixelFormatType_32BGRA, nil, &pixels), kCVReturnSuccess)
+        let buffer = try XCTUnwrap(pixels)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        memset(CVPixelBufferGetBaseAddress(buffer), 0, CVPixelBufferGetDataSize(buffer))
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        for index in 0...2 {
+            XCTAssertTrue(adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(index), timescale: 3)))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
+        let id = UUID().uuidString
+        let movie = dir.appending(path: "paired.mov")
+        try await LivePhotoExporter.makeMovie(file, output: movie, identifier: id)
+        let asset = AVURLAsset(url: movie)
+        let metadata = try await asset.load(.metadata)
+        let value = try await metadata.first { $0.identifier == .quickTimeMetadataContentIdentifier }?.load(.stringValue)
+        XCTAssertEqual(value, id)
+        let tracks = try await asset.loadTracks(withMediaType: .metadata)
+        XCTAssertEqual(tracks.count, 1)
+    }
+}
+
+extension NativeTests {
+    func testImportAndExifPrivacy() throws {
+        let dir = try temp()
+        let src = try XCTUnwrap(PikaStore().assets.first?.fileURL)
+        let image = try XCTUnwrap(CGImageSourceCreateWithURL(src as CFURL,nil))
+        let url = dir.appending(path: "source.jpg")
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil))
+        let exif = [kCGImagePropertyExifDateTimeOriginal:"2021:10:25 11:17:04"]
+        CGImageDestinationAddImageFromSource(destination, image, 0, [kCGImagePropertyExifDictionary:exif] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let asset = try PhotoAsset.imported(Data(contentsOf: url))
+        defer { if let file = asset.fileURL { try? FileManager.default.removeItem(at: file) } }
+        let task = StudioTask(assets: [asset], border: .default, layout: nil)
+        for keep in [true, false] {
+            let output = try task.render(into: dir, edge: 240, png: false, token: ExportToken(), preserveExif: keep)
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL,nil))
+            let attrs = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any]
+            let result = attrs?[kCGImagePropertyExifDictionary] as? [CFString:Any]
+            XCTAssertEqual(result?[kCGImagePropertyExifDateTimeOriginal] as? String,keep ? "2021:10:25 11:17:04" : nil)
+        }
+    }
+}

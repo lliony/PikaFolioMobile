@@ -174,8 +174,8 @@ choices!(
     Magazine,
     BackdropStrip
 );
-choices!(ColorSpace, "kebab-case", Srgb, DisplayP3);
-choices!(ExportFormat, "lowercase", Jpg, Png, Webp);
+choices!(ColorSpace, "kebab-case", Srgb, DisplayP3, AdobeRgb);
+choices!(ExportFormat, "lowercase", Jpg, Png, Webp, Tiff16);
 model!(
     #[derive(Default)]
     pub struct CaptionOptions {
@@ -244,17 +244,23 @@ model!(
         pub version: u32,
         pub format: ExportFormat,
         pub color_space: ColorSpace,
+        #[serde(default = "preserve_default")]
+        pub preserve_exif: bool,
         pub jpeg_quality: u8,
         /// 0 表示不限制，其他值约束含边框画布，不放大。
         pub target_long_edge: u32,
     }
 );
+fn preserve_default() -> bool {
+    true
+}
 impl Default for ExportOptions {
     fn default() -> Self {
         Self {
             version: SCHEMA_VERSION,
             format: ExportFormat::Jpg,
             color_space: ColorSpace::Srgb,
+            preserve_exif: true,
             jpeg_quality: 92,
             target_long_edge: 0,
         }

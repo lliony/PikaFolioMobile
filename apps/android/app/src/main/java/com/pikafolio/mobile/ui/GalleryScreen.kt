@@ -31,6 +31,8 @@ fun GalleryScreen(
     val c = Pika.current
     var multi by remember(device) { mutableStateOf(false) }
     var selected by remember(device) { mutableStateOf(setOf<String>()) }
+    var quick by remember { mutableStateOf(false) }
+    if (quick) QuickTransferSheet(state,photos.filter { it.uri in selected }) { quick = false }
     val filter = state.filter
     var adding by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -67,6 +69,7 @@ fun GalleryScreen(
                 Text("PikaFolio", fontFamily = FontFamily.Serif, fontSize = 23.sp, color = c.text, fontWeight = FontWeight.SemiBold)
                 Text("${if (device) "系统相册" else "示例画册"} · ${photos.size} 张", color = c.secondary, fontSize = 12.sp)
             }
+            IconButton({ quick = true }) { Icon(Icons.Outlined.SwapHoriz,"局域网快传",tint = c.accent) }
             IconButton(theme) { Icon(if (dark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,"切换主题", tint = c.accent) }
             Capsule(if (multi) "完成" else "多选", selected = multi) { multi = !multi; selected = emptySet() }
         }

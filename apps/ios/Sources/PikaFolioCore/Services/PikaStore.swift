@@ -1,3 +1,4 @@
+import ImageIO
 import Foundation
 import Observation
 import PikaNative
@@ -265,4 +266,31 @@ public final class PikaStore {
             previewHexTop: 0x2B4961, previewHexBottom: 0x111A24
         )
     ]
+}
+
+extension PikaStore {
+    @MainActor public func receive(_ item: QuickFile, from client: QuickClient) async throws {
+        guard let catalog else { throw StudioIssue.missing }
+        let dir = URL.applicationSupportDirectory.appending(path: "PikaPhotos")
+        let photo = try await Task.detached {
+            let path = try client.receive(item: item, directory: dir.path, catalog: catalog)
+            let file = URL(fileURLWithPath: path)
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+                  let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],
+                  let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int
+            else { throw StudioIssue.missing }
+            let rotated = (info[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
+            let model = (info[kCGImagePropertyTIFFDictionary] as? [CFString:Any])?[kCGImagePropertyTIFFModel] as? String
+            return PhotoAsset(id: file.deletingPathExtension().lastPathComponent, localIdentifier: file.lastPathComponent,
+                              title: item.name, filename: item.name, dateDay: Date.now.formatted(.dateTime.day()),
+                              dateGroupLabel: "局域网快传", formatBadge: file.pathExtension.uppercased(),
+                              width: rotated ? h : w, height: rotated ? w : h, rotationDeg: 0, exifOriented: false,
+                              crop: .full, rating: 0, flag: .none, queuedForExport: false, availability: .ready,
+                              exif: ExifSummary(camera: model ?? "", lens: "", focalLength: "", aperture: "", shutter: "", iso: ""),
+                              previewHexTop: 0x343434, previewHexBottom: 0x202020)
+        }.value
+        try addImported(photo)
+        chooseCollection(nil)
+        activeFilter = .all
+    }
 }

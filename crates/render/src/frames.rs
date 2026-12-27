@@ -271,7 +271,9 @@ pub fn compose(
                 };
                 *c = Rgba([v, v, v, 255]);
             }
-            if s.kind == Popout && d < m as f32 * 0.24 {
+            if s.kind == Popout && y >= r.y + r.h && p.caption.is_some() {
+                *c = Rgba(s.color_rgba);
+            } else if s.kind == Popout && d < m as f32 * 0.24 {
                 *c = Rgba([255; 4]);
             }
         }

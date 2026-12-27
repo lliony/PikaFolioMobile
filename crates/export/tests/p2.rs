@@ -78,10 +78,10 @@ fn profiles_and_webp() {
             .unwrap()
             .unwrap();
         assert_eq!(&icc[36..40], b"acsp");
-        assert_eq!(
-            icc,
-            moxcms::ColorProfile::new_display_p3().encode().unwrap()
-        );
+        let expected = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        assert_eq!(icc[..24], expected[..24]);
+        assert_eq!(&icc[24..36], &[7, 234, 0, 12, 0, 27, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(icc[36..], expected[36..]);
         assert_eq!(image::open(&dest).unwrap().width(), 360);
     }
 }

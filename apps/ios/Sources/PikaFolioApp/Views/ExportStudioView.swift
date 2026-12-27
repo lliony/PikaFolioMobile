@@ -208,7 +208,7 @@ public struct ExportStudioView: View {
                             ForEach(BorderType.featuredSix) { b in
                                 let selected = spec.type == b
                                 Button {
-                                    store.updateBorderSpec(for: photo.id) { $0.type = b }
+                                    store.updateBorderSpec(for: photo.id) { $0.type = b; if b == .none { $0.showCaption = false } }
                                 } label: {
                                     VStack(spacing: 4) {
                                         RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -320,7 +320,7 @@ public struct ExportStudioView: View {
                 showExportSheet = false
                 activeTab = .watermark
             }
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
                 .presentationCornerRadius(PikaRadius.sheetTop)
         }
     }
@@ -394,7 +394,7 @@ public struct ExportStudioView: View {
                 ForEach(BorderType.allCases) { b in
                     let active = spec.type == b
                     Button {
-                        store.updateBorderSpec(for: photo.id) { $0.type = b }
+                        store.updateBorderSpec(for: photo.id) { $0.type = b; if b == .none { $0.showCaption = false } }
                         showAllBordersSheet = false
                     } label: {
                         VStack(spacing: 5) {

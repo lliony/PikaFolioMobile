@@ -30,6 +30,7 @@ private fun Mat.encode() = org.json.JSONObject().apply {
     put("watermark",watermark)
     put("outside",outside)
     put("png",png)
+    put("mask",mask)
 }
 
 fun CatalogHandle.saveFrames(global: Mat, overrides: Map<String,Mat>) {
@@ -40,7 +41,7 @@ fun CatalogHandle.saveFrames(global: Mat, overrides: Map<String,Mat>) {
 
 fun CatalogHandle.loadFrames(): Pair<Mat,Map<String,Mat>> {
     fun read(obj: org.json.JSONObject) = Mat(FrameKind.valueOf(obj.getString("kind")),obj.getDouble("width").toFloat(),
-        obj.getBoolean("caption"),obj.getString("watermark"),obj.getBoolean("outside"),obj.getString("captionText"),obj.optString("png").ifBlank { null })
+        obj.getBoolean("caption"),obj.getString("watermark"),obj.getBoolean("outside"),obj.getString("captionText"),obj.optString("png").ifBlank { null },obj.optString("mask").ifBlank { null })
     val json = preference("frames") ?: return Mat() to emptyMap()
     val data = org.json.JSONObject(json)
     val items = data.getJSONObject("items")

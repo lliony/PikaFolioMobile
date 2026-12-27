@@ -140,6 +140,7 @@ pub enum FileFormat {
     Jpg,
     Png,
     Webp,
+    Tiff16,
 }
 
 #[uniffi::export]
@@ -170,6 +171,7 @@ pub fn render_border_to_file(
             FileFormat::Jpg => d::ExportFormat::Jpg,
             FileFormat::Png => d::ExportFormat::Png,
             FileFormat::Webp => d::ExportFormat::Webp,
+            FileFormat::Tiff16 => d::ExportFormat::Tiff16,
         },
         jpeg_quality,
         target_long_edge,
@@ -228,3 +230,5 @@ mod library;
 mod studio;
 pub use library::*;
 pub use studio::*;
+mod quick;
+pub use quick::*;

@@ -1,5 +1,8 @@
 //! 同目录临时文件，成功后不覆盖地发布。取消在解码、合成、编码和发布边界生效。
+mod motion;
+mod tiff16;
 use image::{codecs::jpeg::JpegEncoder, DynamicImage, ImageDecoder, ImageEncoder, ImageReader};
+pub use motion::*;
 use pika_domain::*;
 use std::{
     io::{BufWriter, Write},
@@ -44,13 +47,21 @@ fn validate(output: &Path, opts: &ExportOptions, cancel: &CancelToken) -> Result
     {
         return Err(PikaError::Invalid("版本或 JPG 质量"));
     }
+    if opts.color_space == ColorSpace::AdobeRgb && opts.format != ExportFormat::Tiff16 {
+        return Err(PikaError::Unsupported("Adobe RGB 仅用于 TIFF"));
+    }
     if output.try_exists()? {
         return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into());
     }
     Ok(())
 }
 
-fn read(input: &Path, edit: &EditState, cancel: &CancelToken) -> Result<DynamicImage> {
+fn read(
+    input: &Path,
+    edit: &EditState,
+    cancel: &CancelToken,
+    keep: bool,
+) -> Result<(DynamicImage, Option<Vec<u8>>)> {
     cancel.check()?;
     edit.validate()?;
     let mut decoder = ImageReader::open(input)?
@@ -61,13 +72,21 @@ fn read(input: &Path, edit: &EditState, cancel: &CancelToken) -> Result<DynamicI
     if u64::from(w) * u64::from(h) > 50_000_000 || decoder.total_bytes() > 200_000_000 {
         return Err(PikaError::Invalid("源图超出内存上限"));
     }
+    let mut exif = if keep {
+        decoder.exif_metadata().map_err(decode_err)?
+    } else {
+        None
+    };
+    if let Some(chunk) = &mut exif {
+        let _ = image::metadata::Orientation::remove_from_exif_chunk(chunk);
+    }
     let orientation = decoder.orientation().map_err(decode_err)?;
     let mut src = DynamicImage::from_decoder(decoder).map_err(decode_err)?;
     cancel.check()?;
     if !edit.exif_oriented {
         src.apply_orientation(orientation);
     }
-    pika_render::apply_edit(src, edit)
+    Ok((pika_render::apply_edit(src, edit)?, exif))
 }
 
 pub fn export_edited(
@@ -79,10 +98,28 @@ pub fn export_edited(
     cancel: &CancelToken,
 ) -> Result<RenderPlan> {
     validate(output, opts, cancel)?;
-    let src = read(input, edit, cancel)?;
+    if opts.format == ExportFormat::Tiff16
+        && (spec.kind != BorderType::None
+            || spec.caption.enabled
+            || !spec.watermark.text.is_empty()
+            || spec.style.watermark_png.is_some())
+    {
+        return Err(PikaError::Unsupported(
+            "16-bit TIFF 仅供无框、无信息条和水印的净图",
+        ));
+    }
+    let (src, exif) = read(
+        input,
+        edit,
+        cancel,
+        opts.preserve_exif && opts.format != ExportFormat::Tiff16,
+    )?;
+    if opts.format == ExportFormat::Tiff16 {
+        return tiff16::save(src, spec, output, opts, cancel);
+    }
     cancel.check()?;
     let (img, plan) = pika_render::render_border(src, spec, opts.target_long_edge)?;
-    write(img, output, opts, cancel)?;
+    write(img, output, opts, cancel, exif)?;
     Ok(plan)
 }
 
@@ -99,11 +136,31 @@ pub fn render_collage_to_file(
     cancel: &CancelToken,
 ) -> Result<CollagePlan> {
     validate(output, opts, cancel)?;
+    if opts.format == ExportFormat::Tiff16 {
+        return Err(PikaError::Unsupported("拼图不支持 TIFF"));
+    }
     let (img, plan) = pika_render::render_collage(inputs.len(), spec, |i| {
-        read(&inputs[i].path, &inputs[i].edit, cancel)
+        read(&inputs[i].path, &inputs[i].edit, cancel, false).map(|v| v.0)
     })?;
-    write(img, output, opts, cancel)?;
+    write(img, output, opts, cancel, None)?;
     Ok(plan)
+}
+
+// 固定内置 ICC 模板的创建日期，避免导出时钟改变同一配置的字节。
+fn profile_bytes(profile: moxcms::ColorProfile) -> Result<Vec<u8>> {
+    let mut bytes = profile
+        .encode()
+        .map_err(|e| PikaError::Encode(e.to_string()))?;
+    // moxcms 0.8 编码时重写日期，ICC 头的 24..36 为六个大端 u16。
+    for (slot, value) in bytes[24..36]
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .zip([2026u16, 12, 27, 0, 0, 0])
+    {
+        slot.copy_from_slice(&value.to_be_bytes());
+    }
+    Ok(bytes)
 }
 
 fn write(
@@ -111,6 +168,7 @@ fn write(
     output: &Path,
     opts: &ExportOptions,
     cancel: &CancelToken,
+    exif: Option<Vec<u8>>,
 ) -> Result<()> {
     cancel.check()?;
     let profile = if opts.color_space == ColorSpace::DisplayP3 {
@@ -129,7 +187,7 @@ fn write(
             row.copy_from_slice(pixels);
             trans.transform(&row, pixels).map_err(err)?;
         }
-        Some(p3.encode().map_err(err)?)
+        Some(profile_bytes(p3)?)
     } else {
         None
     };
@@ -137,6 +195,7 @@ fn write(
     {
         let mut writer = BufWriter::new(tmp.as_file_mut());
         match opts.format {
+            ExportFormat::Tiff16 => return Err(PikaError::Unsupported("需要净图")),
             ExportFormat::Jpg => {
                 let mut rgb = image::RgbImage::new(img.width(), img.height());
                 for (p, q) in img.pixels().zip(rgb.pixels_mut()) {
@@ -146,6 +205,10 @@ fn write(
                     }
                 }
                 let mut enc = JpegEncoder::new_with_quality(&mut writer, opts.jpeg_quality);
+                if let Some(data) = exif {
+                    enc.set_exif_metadata(data)
+                        .map_err(|e| PikaError::Encode(e.to_string()))?;
+                }
                 if let Some(p) = profile {
                     enc.set_icc_profile(p)
                         .map_err(|e| PikaError::Encode(e.to_string()))?;
@@ -154,6 +217,10 @@ fn write(
             }
             ExportFormat::Png => {
                 let mut enc = image::codecs::png::PngEncoder::new(&mut writer);
+                if let Some(data) = exif {
+                    enc.set_exif_metadata(data)
+                        .map_err(|e| PikaError::Encode(e.to_string()))?;
+                }
                 if let Some(p) = profile {
                     enc.set_icc_profile(p)
                         .map_err(|e| PikaError::Encode(e.to_string()))?;
@@ -167,6 +234,10 @@ fn write(
             }
             ExportFormat::Webp => {
                 let mut enc = image::codecs::webp::WebPEncoder::new_lossless(&mut writer);
+                if let Some(data) = exif {
+                    enc.set_exif_metadata(data)
+                        .map_err(|e| PikaError::Encode(e.to_string()))?;
+                }
                 if let Some(p) = profile {
                     enc.set_icc_profile(p)
                         .map_err(|e| PikaError::Encode(e.to_string()))?;
@@ -223,6 +294,7 @@ pub fn export_batch(
                     ExportFormat::Jpg => "jpg",
                     ExportFormat::Png => "png",
                     ExportFormat::Webp => "webp",
+                    ExportFormat::Tiff16 => "tiff",
                 };
                 for i in 0..10000 {
                     let suffix = if i == 0 {

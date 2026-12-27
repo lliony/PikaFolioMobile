@@ -14,7 +14,7 @@ import java.io.File
 import java.util.UUID
 
 data class Mat(val kind: FrameKind = FrameKind.BRAND, val width: Float = 6f, val caption: Boolean = true,
-    val watermark: String = "", val outside: Boolean = false, val captionText: String = "", val png: String? = null) {
+    val watermark: String = "", val outside: Boolean = false, val captionText: String = "", val png: String? = null, val mask: String? = null) {
     val film get() = kind == FrameKind.FILM
     fun spec() = FrameSpec(kind, width.toDouble(), if (film) 0x191919ffu else 0xffffffffu, 2.2, caption)
 }
@@ -64,8 +64,8 @@ object CoreBridge {
     private suspend fun stage(context: Context, dir: File, index: Int, p: Photo, edge: Int): PhotoSource {
         val file = File(dir,"input-$index")
         val edits = p.edits()
-        if (p.uri.startsWith("file:///android_asset/") || p.type in listOf("JPEG","JPG","PNG")) {
-            val stream = if (p.uri.startsWith("file:")) context.assets.open(p.uri.substringAfter("android_asset/"))
+        if (p.uri.startsWith("file:///android_asset/") || p.type in listOf("JPEG","JPG","PNG","WEBP")) {
+            val stream = if (p.uri.startsWith("file:///android_asset/")) context.assets.open(p.uri.substringAfter("android_asset/"))
                 else checkNotNull(context.contentResolver.openInputStream(Uri.parse(p.uri)))
             stream.use { input -> file.outputStream().use { input.copyTo(it) } }
             edits.exifOriented = false
@@ -79,7 +79,8 @@ object CoreBridge {
 
     // 预览和导出共享同一个 Rust 合成入口。每次只发布成功完成的副本。
     suspend fun render(context: Context, photos: List<Photo>, mat: Mat, layout: CollageKind?, edge: Int,
-        format: FileFormat, quality: Int, token: ExportToken, preview: Boolean, displayP3: Boolean = false): Bitmap? = withContext(Dispatchers.IO) {
+        format: FileFormat, quality: Int, token: ExportToken, preview: Boolean, displayP3: Boolean = false,
+        preserveExif: Boolean = true, adobe: Boolean = false, movie: Uri? = null): Bitmap? = withContext(Dispatchers.IO) {
         check(linked)
         val dir = File(context.cacheDir, UUID.randomUUID().toString())
         check(dir.mkdir())
@@ -90,8 +91,8 @@ object CoreBridge {
                 val src = sources.single()
                 val text = mat.captionText.ifBlank { caption(File(src.path),photos.single()) }
                 val job = FrameJob("photo",src,null,text,mat.watermark,mat.outside,
-                    FrameStyle(null,null,mat.png,false,photos.single().day.toString(),null,null,false,false,null,null,null,0.0,0.0))
-                val row = exportBatch(listOf(job),dir.path,mat.spec(),OutputSpec(format,quality.toUByte(),edge.toUInt(),displayP3),null,token).single()
+                    FrameStyle(null,null,mat.png,false,photos.single().day.toString(),null,null,false,false,null,mat.mask,null,0.0,0.0))
+                val row = exportBatch(listOf(job),dir.path,mat.spec(),OutputSpec(format,quality.toUByte(),edge.toUInt(),displayP3,preserveExif && !preview,adobe),null,token).single()
                 File(checkNotNull(row.outputPath) { row.failure ?: "渲染失败" })
             } else {
                 val file = File(dir,"collage")
@@ -101,7 +102,21 @@ object CoreBridge {
             }
             ensureActive()
             if (preview) checkNotNull(android.graphics.BitmapFactory.decodeFile(output.path))
-            else { publish(context,dir,output,format); null }
+            else {
+                val result = if (movie != null && format == FileFormat.JPG && layout == null) {
+                    val clip = File(dir,"clip.mp4")
+                    checkNotNull(context.contentResolver.openInputStream(movie)).use { stream ->
+                        clip.outputStream().use { stream.copyTo(it) }
+                    }
+                    val packed = File(dir,"motion.jpg")
+                    packMotionPhoto(output.path,clip.path,packed.path,-1L)
+                    check(inspectMotionPhoto(packed.path).videoLength == clip.length().toULong())
+                    packed
+                } else output
+                ensureActive()
+                publish(context,dir,result,format)
+                null
+            }
         } finally {
             dir.deleteRecursively()
         }
@@ -109,7 +124,7 @@ object CoreBridge {
 
     private fun publish(context: Context, dir: File, output: File, format: FileFormat) {
         val resolver = context.contentResolver
-        val ext = if (format == FileFormat.JPG) "jpeg" else format.name.lowercase()
+        val ext = when (format) { FileFormat.JPG -> "jpeg"; FileFormat.TIFF16 -> "tiff"; else -> format.name.lowercase() }
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "PikaFolio-${dir.name}.$ext")
             put(MediaStore.Images.Media.MIME_TYPE, "image/$ext")

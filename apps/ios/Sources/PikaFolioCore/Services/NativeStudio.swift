@@ -108,10 +108,17 @@ public struct StudioTask: Sendable, Equatable, Identifiable {
         return (2...20).contains(assets.count) ? nil : "请选择 2 至 20 张照片"
     }
 
-    public func render(into dir: URL, edge: UInt32, png: Bool, token: ExportToken, displayP3: Bool = false, webp: Bool = false) throws -> URL {
-        let format: FileFormat = webp ? .webp : (png ? .png : .jpg)
+    public var isClean: Bool {
+        layout == nil && border.type == .none && !border.showCaption && !border.showWatermark
+    }
+
+    public func render(into dir: URL, edge: UInt32, png: Bool, token: ExportToken, displayP3: Bool = false, webp: Bool = false,
+                       preserveExif: Bool = true, tiff: Bool = false, adobe: Bool = false,
+                       maskUnavailable: () -> Void = {}) throws -> URL {
+        if tiff && !isClean { throw StudioIssue.render("16 位 TIFF 仅适用于净图") }
+        let format: FileFormat = tiff ? .tiff16 : (webp ? .webp : (png ? .png : .jpg))
         if let countIssue { throw StudioIssue.render(countIssue) }
-        let jobs = try assets.map { try $0.job(border) }
+        var jobs = try assets.map { try $0.job(border) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if let layout {
             let url = dir.appending(path: UUID().uuidString + (png ? ".png" : ".jpg"))
@@ -121,8 +128,13 @@ public struct StudioTask: Sendable, Equatable, Identifiable {
             return url
         }
         guard jobs.count == 1 else { throw StudioIssue.missing }
+        if border.type == .popout {
+            let mask = try? SubjectMaskService.generate(jobs[0], in: dir, token: token)
+            if mask == nil { maskUnavailable() }
+            jobs[0].style?.maskPng = mask
+        }
         let rows = try exportBatch(jobs: jobs, directory: dir.path, global: border.frame(),
-                                   output: OutputSpec(format: format, jpegQuality: 92, longEdge: edge, displayP3: displayP3),
+                                   output: OutputSpec(format: format, jpegQuality: 92, longEdge: edge, displayP3: displayP3, preserveExif: preserveExif, adobeRgb: adobe),
                                    previous: nil, token: token)
         guard let path = rows.first?.outputPath else { throw StudioIssue.render(rows.first?.failure ?? "渲染失败") }
         return URL(fileURLWithPath: path)

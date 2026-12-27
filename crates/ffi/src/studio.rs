@@ -46,6 +46,10 @@ pub struct OutputSpec {
     pub long_edge: u32,
     #[uniffi(default = false)]
     pub display_p3: bool,
+    #[uniffi(default = true)]
+    pub preserve_exif: bool,
+    #[uniffi(default = false)]
+    pub adobe_rgb: bool,
 }
 impl From<OutputSpec> for d::ExportOptions {
     fn from(s: OutputSpec) -> Self {
@@ -54,10 +58,14 @@ impl From<OutputSpec> for d::ExportOptions {
                 FileFormat::Jpg => d::ExportFormat::Jpg,
                 FileFormat::Png => d::ExportFormat::Png,
                 FileFormat::Webp => d::ExportFormat::Webp,
+                FileFormat::Tiff16 => d::ExportFormat::Tiff16,
             },
             jpeg_quality: s.jpeg_quality,
             target_long_edge: s.long_edge,
-            color_space: if s.display_p3 {
+            preserve_exif: s.preserve_exif,
+            color_space: if s.adobe_rgb {
+                d::ColorSpace::AdobeRgb
+            } else if s.display_p3 {
                 d::ColorSpace::DisplayP3
             } else {
                 d::ColorSpace::Srgb
@@ -81,6 +89,17 @@ pub fn export_batch(
     previous: Option<Vec<ExportResult>>,
     token: Arc<ExportToken>,
 ) -> Result<Vec<ExportResult>, CoreError> {
+    if matches!(output.format, FileFormat::Tiff16)
+        && jobs.iter().any(|j| {
+            let f = j.frame.as_ref().unwrap_or(&global);
+            !matches!(f.kind, FrameKind::None)
+                || f.caption_enabled
+                || !j.watermark.is_empty()
+                || j.style.as_ref().is_some_and(|s| s.watermark_png.is_some())
+        })
+    {
+        return Err(d::PikaError::Unsupported("16-bit TIFF 仅供无框、无信息条和水印的净图").into());
+    }
     let mut ids = std::collections::HashSet::new();
     if jobs.iter().any(|j| j.id.is_empty() || !ids.insert(&j.id)) {
         return Err(d::PikaError::Invalid("任务 ID 为空或重复").into());
@@ -215,6 +234,8 @@ pub fn render_collage_to_file(
         jpeg_quality,
         long_edge: spec.long_edge,
         display_p3: spec.display_p3,
+        preserve_exif: false,
+        adobe_rgb: false,
     };
     Ok(ex::render_collage_to_file(
         &sources.into_iter().map(Into::into).collect::<Vec<_>>(),
@@ -283,4 +304,43 @@ impl From<Layer> for d::Layer {
 pub fn validate_watermark(path: String) -> Result<(), CoreError> {
     pika_render::load_png(&path)?;
     Ok(())
+}
+#[derive(uniffi::Record)]
+pub struct MotionInfo {
+    pub video_length: u64,
+    pub presentation_timestamp_us: i64,
+}
+#[uniffi::export]
+pub fn pack_motion_photo(
+    jpeg_path: String,
+    mp4_path: String,
+    output_path: String,
+    presentation_timestamp_us: i64,
+) -> Result<(), CoreError> {
+    Ok(ex::pack_motion_photo(
+        jpeg_path.as_ref(),
+        mp4_path.as_ref(),
+        output_path.as_ref(),
+        presentation_timestamp_us,
+    )?)
+}
+#[uniffi::export]
+pub fn inspect_motion_photo(path: String) -> Result<MotionInfo, CoreError> {
+    let (video_length, presentation_timestamp_us) = ex::inspect_motion_photo(path.as_ref())?;
+    Ok(MotionInfo {
+        video_length,
+        presentation_timestamp_us,
+    })
+}
+#[uniffi::export]
+pub fn tag_live_photo_still(
+    jpeg_path: String,
+    output_path: String,
+    asset_identifier: String,
+) -> Result<(), CoreError> {
+    Ok(ex::tag_live_photo_still(
+        jpeg_path.as_ref(),
+        output_path.as_ref(),
+        &asset_identifier,
+    )?)
 }

@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+ureq = {version="3.5",default-features=false}
+serde_json="1"
+sha2="0.10"
+tempfile.workspace=true
+image.workspace=true
 pika-catalog = { version = "0.1.0", path = "../catalog" }
 pika-domain.workspace = true
 pika-export.workspace = true
