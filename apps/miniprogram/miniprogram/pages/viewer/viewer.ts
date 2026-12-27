@@ -2,10 +2,28 @@ import { db, basePhoto, inset, Tap, ds, toast } from '../../services/store'
 import { aspect, crop, rotate } from '../../core/geometry'
 import { brandData } from '../../core/brands'
 import { crops, params, Photo } from '../../core/types'
+import { shareImage } from '../../services/media'
 import { load, node } from '../../services/canvas'
 let timer: number | undefined,
   last = 0,
-  held = false
+  held = false,
+  moved = false,
+  pinched = false
+let gesture:
+  { x: number; y: number; span: number; zoom: number; panX: number; panY: number } | undefined
+function points(e: Tap) {
+  const [a, b] = e.touches
+  return {
+    x: b ? (a.clientX + b.clientX) / 2 : a.clientX,
+    y: b ? (a.clientY + b.clientY) / 2 : a.clientY,
+    span: b ? Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) : 0,
+  }
+}
+function cancelTap() {
+  if (timer !== undefined) clearTimeout(timer)
+  timer = undefined
+  last = 0
+}
 function fit(p: Photo) {
   const r = aspect(p),
     w = wx.getWindowInfo(),
@@ -37,6 +55,8 @@ Page({
     info: '',
     logo: '',
     zoom: 1,
+    panX: 0,
+    panY: 0,
     compare: false,
     original: false,
     hide: false,
@@ -60,9 +80,11 @@ Page({
     this.histogram()
   },
   onUnload() {
-    if (timer !== undefined) clearTimeout(timer)
+    cancelTap()
+    gesture = undefined
   },
   select(index: number) {
+    cancelTap()
     const photos = db.state.photos,
       p = photos[index]
     this.setData({
@@ -72,6 +94,8 @@ Page({
       info: params(p.meta),
       logo: brandData(p.meta.make || '')?.image || '',
       zoom: 1,
+      panX: 0,
+      panY: 0,
       ...fit(p),
     })
   },
@@ -141,7 +165,7 @@ Page({
     this.change(crop(this.data.p, +ds(e).i))
   },
   tap() {
-    if (held) {
+    if (held || moved) {
       held = false
       return
     }
@@ -152,12 +176,17 @@ Page({
         p = this.data.p
       const shown = Math.min(w.windowWidth, aspect(p) * w.windowHeight * 0.49)
       this.setData({
+        panX: 0,
+        panY: 0,
         zoom:
           this.data.zoom > 1
             ? 1
             : Math.min(
-                6,
-                Math.max(1.5, ((p.turn % 2 ? p.height : p.width) * p.crop.w) / (shown * w.pixelRatio)),
+                4,
+                Math.max(
+                  1.5,
+                  ((p.turn % 2 ? p.height : p.width) * p.crop.w) / (shown * w.pixelRatio),
+                ),
               ),
       })
       last = 0
@@ -172,15 +201,82 @@ Page({
       )
     }
   },
+  share() {
+    cancelTap()
+    return shareImage(this.data.p.path)
+  },
   hold() {
+    if (moved || gesture?.span) return
+    cancelTap()
     held = true
     this.setData({ original: true })
   },
-  release() {
-    this.setData({ original: false })
+  start(e: Tap) {
+    if (e.touches.length === 1) {
+      pinched = held = moved = false
+      if (timer !== undefined) clearTimeout(timer)
+    } else {
+      pinched = moved = true
+      cancelTap()
+      if (held) this.setData({ original: false })
+      held = false
+    }
+    const { zoom, panX, panY } = this.data
+    gesture = { ...points(e), zoom, panX, panY }
   },
-  start() {
-    held = false
+  motion(e: Tap) {
+    if (held || !gesture || !e.touches.length) return
+    const { x, y, span } = points(e)
+    const dx = x - gesture.x,
+      dy = y - gesture.y
+    if (!moved && Math.hypot(dx, dy) < 8) return
+    moved = true
+    cancelTap()
+    if (!gesture.span && gesture.zoom === 1) return
+    const zoom = gesture.span
+      ? Math.max(1, Math.min(4, (gesture.zoom * span) / gesture.span))
+      : gesture.zoom
+    const w = wx.getWindowInfo(),
+      ratio = aspect(this.data.p)
+    const width = Math.min(w.windowWidth, ratio * w.windowHeight * 0.49)
+    const bound = (n: number, size: number) => {
+      const max = (size * (zoom - 1)) / 2
+      return Math.min(max, Math.max(-max, n))
+    }
+    const scale = zoom / gesture.zoom
+    this.setData({
+      zoom,
+      panX: bound(gesture.panX * scale + dx, width),
+      panY: bound(gesture.panY * scale + dy, width / ratio),
+    })
+  },
+  release(e: Tap) {
+    if (held) this.setData({ original: false })
+    if (e.touches.length) {
+      const { zoom, panX, panY } = this.data
+      gesture = { ...points(e), zoom, panX, panY }
+      moved = true
+      return
+    }
+    const start = gesture
+    gesture = undefined
+    const end = e.changedTouches[0]
+    if (!start || held || pinched || start.span || start.zoom !== 1 || !end) return
+    const dx = end.clientX - start.x,
+      dy = end.clientY - start.y
+    if (Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.5) return
+    moved = true
+    cancelTap()
+    const i = this.data.index + (dx < 0 ? 1 : -1)
+    if (i < 0 || i >= this.data.photos.length) return
+    this.select(i)
+    if (!this.data.hide && this.data.showInfo) this.histogram()
+  },
+  cancel() {
+    gesture = undefined
+    moved = true
+    cancelTap()
+    this.setData({ original: false })
   },
   back() {
     wx.navigateBack()

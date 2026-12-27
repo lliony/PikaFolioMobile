@@ -9,7 +9,12 @@ export function exif(buffer: ArrayBuffer): Meta {
       if (tag === 218 || tag === 217) break
       const end = p + 2 + d.getUint16(p + 2)
       if (end <= p + 3 || end > d.byteLength) break
-      if (tag !== 225 || end - p < 18 || d.getUint32(p + 4) !== 0x45786966 || d.getUint16(p + 8) !== 0) {
+      if (
+        tag !== 225 ||
+        end - p < 18 ||
+        d.getUint32(p + 4) !== 0x45786966 ||
+        d.getUint16(p + 8) !== 0
+      ) {
         p = end
         continue
       }
@@ -35,7 +40,15 @@ export function exif(buffer: ArrayBuffer): Meta {
               o = count <= 4 ? a : l(a)
             for (let b = 0; b < count && v.getUint8(o + b); b++)
               s += String.fromCharCode(v.getUint8(o + b))
+            if (/[^\x00-\x7f]/.test(s)) {
+              try {
+                s = decodeURIComponent(
+                  s.replace(/./gs, (c) => '%' + c.charCodeAt(0).toString(16).padStart(2, '0')),
+                )
+              } catch {} // 兼容非 UTF-8 的相机字符串
+            }
             s = s.trim()
+            if (k === 305) m.software = s
             if (k === 271) m.make = s
             if (k === 272) m.model = s
             if (k === 42036) m.lens = s

@@ -10,6 +10,7 @@ export const db = new Catalog({
       wx.setStorageSync(key, s)
     } catch {
       toast('本地空间不足，修改尚未持久化')
+      return false
     }
   },
 })
@@ -73,10 +74,11 @@ export const ds = (e: Tap) => e.currentTarget.dataset
 export function open(page: string, id = '') {
   wx.navigateTo({ url: '/pages/' + page + '/' + page + '?id=' + encodeURIComponent(id) })
 }
-export function prompt(title: string, done: (v: string) => void) {
+export function prompt(title: string, done: (v: string) => void, placeholderText = '') {
   wx.showModal({
     title,
     editable: true,
+    placeholderText,
     success: (r) => {
       if (r.confirm && r.content?.trim()) done(r.content.trim())
     },

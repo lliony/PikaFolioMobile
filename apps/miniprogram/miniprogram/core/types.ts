@@ -54,6 +54,7 @@ export interface Rect {
 }
 export interface Meta {
   make?: string
+  software?: string
   model?: string
   lens?: string
   focal?: number

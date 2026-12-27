@@ -85,6 +85,21 @@ Page({
     const ids = this.data.ids,
       k = ds(e).k
     if (!ids.length) return toast('请先选片')
+    if (k === 'rename') {
+      const { query, filter, sort, set } = this.data
+      const selected = new Set(ids)
+      const ordered = db.list(query, filter, sort, set - 1).filter((p) => selected.has(p.id))
+      if (!ordered.length) return toast('当前筛选中没有已选照片')
+      return prompt(
+        '重命名 ' + ordered.length + ' 张 · 仅改图库名称',
+        (template) => {
+          const saved = db.rename(ordered, template)
+          this.multi()
+          if (saved) toast('已重命名 ' + ordered.length + ' 张')
+        },
+        '{date}-{index} 或 {name}-{index}',
+      )
+    }
     if (k === 'tag' || k === 'set')
       return prompt(k === 'tag' ? '输入标签' : '新建虚拟集合', (name) => {
         if (k === 'tag') db.tag(ids, name)

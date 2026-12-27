@@ -15,16 +15,14 @@ export function filename(template: string, p: Photo, frame: Frame, index: number
     border: frame,
     index: String(index + 1).padStart(3, '0'),
   }
-  return (
-    (template
-      .replace(/\{(\w+)\}/g, (_, k: string) =>
-        Object.prototype.hasOwnProperty.call(tokens, k) ? tokens[k] : '',
-      )
-      .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
-      .trim()
-      .replace(/^\.+/, '')
-      .slice(0, 64) || 'PikaFolio') +
-    '.' +
-    format
-  )
+  const stem = template
+    .replace(/\{(\w+)\}/g, (_, k: string) =>
+      Object.prototype.hasOwnProperty.call(tokens, k) ? tokens[k] : '',
+    )
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+    .trim()
+    .replace(/^\.+/, '')
+  const suffix = template.endsWith('-{index}') ? '-' + tokens.index : ''
+  const base = suffix ? stem.slice(0, -suffix.length) : stem
+  return (base.slice(0, 64 - suffix.length) + suffix || 'PikaFolio') + (format ? '.' + format : '')
 }

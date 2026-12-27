@@ -1,10 +1,19 @@
 import { db, queue, inset, theme, Tap, Input, ds, prompt, toast } from '../../services/store'
 import { node, draw, output } from '../../services/canvas'
-import { choose, read, fs, local, permission, save } from '../../services/media'
+import {
+  choose,
+  read,
+  fs,
+  local,
+  permission,
+  save,
+  prepareImage,
+  discardImage,
+  shareImage,
+} from '../../services/media'
 import {
   Photo,
   Style,
-  Layout,
   frames,
   layouts,
   labels,
@@ -19,7 +28,14 @@ import { plan, Scene } from '../../core/canvasRenderer'
 import { rotate, crop } from '../../core/geometry'
 import { swap, Layer } from '../../core/collage'
 import { filename } from '../../core/naming'
-type Job = { scene: Scene; name: string; status: string }
+import { studioDefaults, Placement } from '../../core/catalog'
+let repaint: Awaited<ReturnType<typeof draw>>
+function canvasPoint(point: WechatMiniprogram.TouchCanvasDetail | WechatMiniprogram.TouchDetail) {
+  return 'x' in point ? point : { x: point.clientX, y: point.clientY }
+}
+let drag: { x: number; y: number; cell: Layer; dx: number; dy: number } | undefined
+let shared = ''
+type Job = { scene: Scene; name: string; status: string; path?: string }
 let revision = 0,
   paused = false,
   jobs: Job[] = []
@@ -31,13 +47,13 @@ Page({
     index: 0,
     t: defaults,
     override: false,
-    mode: 0,
-    kind: 'auto' as Layout,
-    horizontal: false,
+    ...studioDefaults,
+    placements: {} as Record<string, Placement>,
+    x: 0,
+    y: 0,
     layers: [] as Partial<Layer>[],
     tab: 0,
     sheet: '',
-    stage: 0,
     stages: ['', '#ffffff', '#878787', '#101112'],
     frames: labels(frames),
     layouts: labels(layouts),
@@ -51,14 +67,11 @@ Page({
     width: 0,
     height: 0,
     error: '',
-    format: 'jpg' as 'jpg' | 'png',
-    limit: 2048,
-    quality: 92,
-    template: '{name}-{border}-{index}',
     running: false,
     paused: false,
     done: 0,
     failed: [] as number[],
+    saved: [] as number[],
     results: [] as string[],
     total: 0,
     frameName: '',
@@ -66,17 +79,85 @@ Page({
   },
   onShow() {
     this.setData({
-      list: queue(),
+      ...db.studio(queue()),
       theme: theme(),
-      index: 0,
+      moving: -1,
       presets: db.state.presets.map((p) => p.name),
     })
+    this.refresh()
+  },
+  persist() {
+    const {
+      mode,
+      kind,
+      horizontal,
+      stage,
+      format,
+      limit,
+      quality,
+      template,
+      keepExif,
+      list,
+      layers,
+      index,
+      placements,
+    } = this.data
+    db.state.draft = {
+      mode,
+      kind,
+      horizontal,
+      stage,
+      format,
+      limit,
+      quality,
+      template,
+      keepExif,
+      current: list[index]?.id || '',
+      slots: list.map(({ id }, i) => ({
+        id,
+        layer: layers[i] || {},
+        ...(placements[id] ? { placement: placements[id] } : {}),
+      })),
+    }
+    db.save()
+  },
+  resetDraft() {
+    wx.showModal({
+      title: '重置草稿？',
+      content: '清除全局样式、全部逐图覆写、拼图及输出设置。保留图库、队列和已存模板。',
+      success: (r) => {
+        if (!r.confirm) return
+        const saved = db.resetDraft()
+        this.setData({ tab: 0, sheet: '' })
+        this.onShow()
+        if (saved) toast('草稿已重置')
+      },
+    })
+  },
+  resetCollage() {
+    const list = queue()
+    this.setData({
+      list,
+      index: 0,
+      layers: list.map(() => ({})),
+      placements: {},
+      kind: 'auto',
+      horizontal: false,
+      moving: -1,
+    })
+    this.persist()
     this.refresh()
   },
   onReady() {
     this.preview()
   },
+  onHide() {
+    this.dragEnd()
+  },
   onUnload() {
+    drag = undefined
+    repaint = undefined
+    this.clearShare()
     paused = true
     revision++
     jobs = []
@@ -84,7 +165,7 @@ Page({
   scene(): Scene {
     const { list, index, mode, kind, horizontal, layers, t } = this.data
     return {
-      photos: mode ? list : [list[index]],
+      photos: mode ? list.map((p) => ({ ...p, ...this.data.placements[p.id] })) : [list[index]],
       style: t,
       kind: mode ? kind : undefined,
       horizontal,
@@ -99,25 +180,35 @@ Page({
     this.setData({ t, override, frameName: frames[t.frame] }, () => this.preview())
   },
   async preview() {
+    repaint = undefined
     const serial = ++revision
     if (!this.data.list.length) return
     const s = this.scene(),
-      r = plan(s).height / 1000,
+      geometry = plan(s),
+      r = geometry.height / 1000,
       w = wx.getWindowInfo(),
       width = Math.min(
         w.windowWidth * 0.98,
         (w.windowHeight * (w.windowHeight <= 700 ? 0.285 : 0.365)) / r,
       )
-    this.setData({ width, height: width * r, error: '' })
+    const cell = geometry.grid?.cells[this.data.index]
+    this.setData({
+      width,
+      height: width * r,
+      error: '',
+      x: Math.round(cell?.x || 0),
+      y: Math.round(cell?.y || 0),
+    })
     try {
       const c = await node('preview')
-      if (serial === revision)
-        await draw(
-          c,
-          s,
-          Math.min(1440, Math.ceil(Math.max(width, width * r) * w.pixelRatio)),
-          () => serial === revision,
-        )
+      if (serial !== revision) return
+      const redraw = await draw(
+        c,
+        s,
+        Math.min(1440, Math.ceil(Math.max(width, width * r) * w.pixelRatio)),
+        () => serial === revision,
+      )
+      if (serial === revision && s.kind === 'freeform') repaint = redraw
     } catch {
       if (serial === revision) this.setData({ error: '预览失败，点击重试或检查图片' })
     }
@@ -150,14 +241,62 @@ Page({
       { moving, list } = this.data
     if (k === 'index' && moving >= 0 && this.data.mode) {
       this.setData({ list: swap(list, moving, +i), moving: -1 })
+      this.persist()
       this.preview()
       return
     }
     this.setData({ [k]: i, ...(k === 'kind' || k === 'mode' ? { moving: -1 } : {}) })
+    if (k !== 'tab' && k !== 'sheet') this.persist()
     if (['mode', 'kind', 'index', 'horizontal'].includes(k)) this.refresh()
   },
   move() {
     this.setData({ moving: this.data.moving < 0 ? this.data.index : -1 })
+  },
+  dragStart(e: Tap | WechatMiniprogram.TouchCanvas) {
+    const { mode, kind, width, index } = this.data
+    if (drag) this.dragEnd()
+    if (!mode || kind !== 'freeform' || !width || e.touches.length !== 1) {
+      drag = undefined
+      return
+    }
+    const { grid, photo } = plan(this.scene())
+    const { x, y } = canvasPoint(e.touches[0])
+    drag = { x, y, cell: grid!.cells[index], dx: 1e6 / width / photo.w, dy: 1e6 / width / photo.h }
+  },
+  dragMove(e: Tap | WechatMiniprogram.TouchCanvas) {
+    if (!drag || e.touches.length !== 1) return
+    const { x, y } = canvasPoint(e.touches[0])
+    this.position(drag.cell.x + (x - drag.x) * drag.dx, drag.cell.y + (y - drag.y) * drag.dy)
+  },
+  dragEnd() {
+    if (drag) this.persist()
+    drag = undefined
+  },
+  slide(e: Input) {
+    const value = +e.detail.value
+    this.position(
+      e.currentTarget.dataset.k === 'x' ? value : this.data.x,
+      e.currentTarget.dataset.k === 'y' ? value : this.data.y,
+    )
+    if (e.type === 'change') this.persist()
+  },
+  position(x: number, y: number) {
+    const { layers, index } = this.data
+    const bound = (n: number) => Math.round(Math.min(900, Math.max(0, n)))
+    x = bound(x)
+    y = bound(y)
+    layers[index] = { ...layers[index], x, y }
+    this.setData({ layers, x, y })
+    if (repaint) repaint(layers)
+    else this.preview()
+  },
+  resetLayer() {
+    const { layers, placements, index, list } = this.data
+    layers[index] = {}
+    delete placements[list[index].id]
+    this.setData({ layers, placements })
+    this.persist()
+    this.preview()
   },
   layer(e: Tap) {
     const { index, layers } = this.data,
@@ -169,16 +308,23 @@ Page({
     else if (k === 'size') {
       cell.w *= +ds(e).v
       cell.h *= +ds(e).v
-    } else if (k === 'x' || k === 'y') cell[k] = Math.min(900, Math.max(0, cell[k] + Number(ds(e).v)))
-    while (layers.length < index) layers.push({})
+    } else if (k === 'x' || k === 'y')
+      cell[k] = Math.min(900, Math.max(0, cell[k] + Number(ds(e).v)))
     layers[index] = cell
     this.setData({ layers })
+    this.persist()
     this.preview()
   },
   transform(e: Input) {
     const { list, index } = this.data,
-      p = list[index]
+      p = this.data.mode ? this.scene().photos[index] : list[index]
     const updated = e.currentTarget.dataset.k === 'rotate' ? rotate(p) : crop(p, +e.detail.value)
+    if (this.data.mode) {
+      const { turn, crop, ratio } = updated
+      this.setData({ placements: { ...this.data.placements, [p.id]: { turn, crop, ratio } } })
+      this.persist()
+      return this.preview()
+    }
     db.update([p.id], updated)
     list[index] = updated
     this.setData({ list })
@@ -192,8 +338,10 @@ Page({
   field(e: Input) {
     const k = e.currentTarget.dataset.k,
       v = e.detail.value
-    if (['limit', 'quality', 'template'].includes(k)) this.setData({ [k]: k === 'template' ? v : +v })
-    else if (k === 'brand') this.edit({ brand: brands[+v - 1] || '' })
+    if (['limit', 'quality', 'template'].includes(k)) {
+      this.setData({ [k]: k === 'template' ? v : +v })
+      this.persist()
+    } else if (k === 'brand') this.edit({ brand: brands[+v - 1] || '' })
     else this.edit({ [k]: ['margin', 'position', 'opacity', 'zoom'].includes(k) ? +v : v })
   },
   async png() {
@@ -223,13 +371,31 @@ Page({
     this.setData({
       sheet: 'output',
       failed: [],
+      saved: [],
       results: [],
       done: 0,
       paused: false,
       total: this.data.mode ? 1 : this.data.list.length,
     })
   },
+  clearShare() {
+    if (shared) discardImage(shared)
+    shared = ''
+  },
+  share(e: Tap) {
+    const job = jobs[+ds(e).i]
+    if (!job?.path || this.data.running) return
+    this.clearShare()
+    if (this.data.keepExif && this.data.format === 'jpg') {
+      try {
+        const path = prepareImage(job.path, 'share.jpg', job.scene.photos[0].meta)
+        if (path !== job.path) shared = path
+      } catch {}
+    }
+    return shareImage(shared || job.path)
+  },
   close() {
+    this.clearShare()
     if (!this.data.running) this.setData({ sheet: '' })
   },
   noop() {},
@@ -259,7 +425,13 @@ Page({
         if (paused) break
         if (job.status !== '等待') continue
         try {
-          await save(await output(job.scene, limit, format, quality / 100), job.name)
+          const path = await output(job.scene, limit, format, quality / 100)
+          await save(
+            path,
+            job.name,
+            this.data.keepExif && format === 'jpg' ? job.scene.photos[0].meta : undefined,
+          )
+          job.path = path
           job.status = '完成'
         } catch {
           job.status = '失败'
@@ -267,6 +439,7 @@ Page({
         this.setData({
           results: jobs.map((j) => j.name + ' · ' + j.status),
           done: jobs.filter((j) => j.status === '完成').length,
+          saved: jobs.map((j, i) => (j.path ? i : -1)).filter((i) => i >= 0),
           failed: jobs.map((j, i) => (j.status === '失败' ? i : -1)).filter((i) => i >= 0),
         })
       }

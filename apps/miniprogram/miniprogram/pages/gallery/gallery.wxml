@@ -45,8 +45,8 @@
   </view>
   <view wx:if="{{!groups.length}}" class="empty">没有匹配照片，试试其他筛选条件</view>
   <view wx:if="{{multi}}" class="dock row">
-    <text>{{ids.length}}</text>
-    <view wx:for="{{['留旗','入队','移出','标签','集合']}}" wx:key="*this" bindtap="act" data-k="{{['keep','add','remove','tag','set'][index]}}">{{item}}</view>
+    <text class="cut">{{ids.length}}</text>
+    <view wx:for="{{['留旗','入队','移出','标签','集合','重命名']}}" wx:key="*this" aria-role="button" aria-label="{{item}}" bindtap="act" data-k="{{['keep','add','remove','tag','set','rename'][index]}}">{{item}}</view>
   </view>
   <floating-tab-bar wx:else active="gallery" count="{{count}}"/>
 </view>

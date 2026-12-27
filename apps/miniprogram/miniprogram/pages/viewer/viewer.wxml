@@ -7,11 +7,12 @@
       {{p.name}}
       <view class="note">{{index+1}} / {{photos.length}}</view>
     </view>
+    <button bindtap="share" aria-label="分享原图">分享</button>
     <button bindtap="queue" class="{{p.queue?'active':''}}">{{p.queue?'✓ 待导出':'加入导出'}}</button>
   </view>
-  <movable-area class="area {{hide?'wide':''}}">
-    <movable-view direction="all" scale scale-min="1" scale-max="6" scale-value="{{zoom}}" bindtap="tap" bindtouchstart="start" bindlongpress="hold" bindtouchend="release" bindtouchcancel="release">
-      <view class="photo" style="{{box}}">
+  <view class="area {{hide?'wide':''}}">
+    <view class="gesture" catchtouchmove="motion" bindtap="tap" bindtouchstart="start" bindlongpress="hold" bindtouchend="release" bindtouchcancel="cancel">
+      <view class="photo" style="{{box}};transform:translate({{panX}}px,{{panY}}px) scale({{zoom}})">
         <image wx:if="{{!original}}" src="{{p.path}}" style="{{image}}" mode="scaleToFill"/>
         <view wx:if="{{cut}}" class="thirds">
         </view>
@@ -19,8 +20,8 @@
           <image src="{{p.path}}" mode="aspectFit"/>
         </view>
       </view>
-    </movable-view>
-  </movable-area>
+    </view>
+  </view>
   <block wx:if="{{!hide}}">
     <scroll-view wx:if="{{cut}}" scroll-x class="rail">
       <view class="row">
@@ -30,7 +31,7 @@
     <view class="panel row" wx:if="{{showInfo}}">
       <image wx:if="{{logo}}" src="{{logo}}" class="logo" mode="aspectFit"/>
       <view class="grow">
-        <view>{{p.meta.model||'未记录机型'}}</view>
+        <view class="cut">{{p.meta.model||'未记录机型'}}</view>
         <view class="note cut">{{p.meta.lens||''}} {{p.meta.date||''}}</view>
         <view class="note mono">{{info||p.width+' × '+p.height}}</view>
       </view>
@@ -38,7 +39,7 @@
     </view>
     <view class="between">
       <view class="pill stars">
-        <image wx:for="{{[1,2,3,4,5]}}" wx:key="*this" bindtap="rate" data-n="{{item}}" aria-label="{{item}} 星" src="/icons/{{p.stars>=item?'star-filled':'star'}}.svg" mode="aspectFit" class="star"/>
+        <image wx:for="{{[1,2,3,4,5]}}" wx:key="*this" aria-role="button" bindtap="rate" data-n="{{item}}" aria-label="{{item}} 星" src="/icons/{{p.stars>=item?'star-filled':'star'}}.svg" mode="aspectFit" class="star"/>
       </view>
       <view class="circle {{(index===0&&p.flag===1)||(index===1&&p.flag===-1)||(index===3&&cut)||(index===4&&compare)||(index===5&&showInfo)?'active':''}}" wx:for="{{tools}}" wx:key="*this" data-k="{{item}}" bindtap="tool" aria-label="{{labels[index]}}" aria-role="button">
         <image class="icon" src="/icons/{{item}}.svg"/>
@@ -46,7 +47,7 @@
     </view>
     <scroll-view scroll-x class="rail" scroll-into-view="frame{{index}}">
       <view class="row">
-        <image wx:for="{{photos}}" wx:key="id" id="frame{{index}}" class="thumb {{item.id===p.id?'focus':''}}" src="{{item.path}}" data-i="{{index}}" bindtap="pick" mode="aspectFill"/>
+        <image wx:for="{{photos}}" wx:key="id" id="frame{{index}}" class="thumb {{item.id===p.id?'focus':''}}" src="{{item.path}}" data-i="{{index}}" aria-role="button" aria-label="查看 {{item.name}}" bindtap="pick" mode="aspectFill"/>
       </view>
     </scroll-view>
   </block>
