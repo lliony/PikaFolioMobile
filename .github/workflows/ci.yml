@@ -43,6 +43,7 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
       - name: 构建 arm64-v8a 和 x86_64 原生库及 Kotlin 绑定
         run: |
           rustup toolchain install stable --profile minimal --target aarch64-linux-android,x86_64-linux-android

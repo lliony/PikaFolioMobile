@@ -266,50 +266,6 @@ impl Default for ExportOptions {
         }
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn crop_roundtrip() {
-        let r = NormalizedRect {
-            x: 0.125,
-            y: 0.25,
-            w: 0.5,
-            h: 0.625,
-        };
-        let mut a = rotate_crop_cw90(r);
-        assert_eq!(
-            a,
-            NormalizedRect {
-                x: 0.125,
-                y: 0.125,
-                w: 0.625,
-                h: 0.5
-            }
-        );
-        for _ in 0..3 {
-            a = rotate_crop_cw90(a)
-        }
-        assert_eq!(a, r)
-    }
-    #[test]
-    fn reject_invalid() {
-        for x in [f64::NAN, -1., 0.1] {
-            assert!(NormalizedRect {
-                x,
-                ..Default::default()
-            }
-            .validate()
-            .is_err())
-        }
-        assert!(EditState {
-            rotation_deg: 45,
-            ..Default::default()
-        }
-        .validate()
-        .is_err());
-    }
-}
 
 model!(
     pub struct CollageSpec {
@@ -359,3 +315,48 @@ model!(
         pub degrees: f64,
     }
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn crop_roundtrip() {
+        let r = NormalizedRect {
+            x: 0.125,
+            y: 0.25,
+            w: 0.5,
+            h: 0.625,
+        };
+        let mut a = rotate_crop_cw90(r);
+        assert_eq!(
+            a,
+            NormalizedRect {
+                x: 0.125,
+                y: 0.125,
+                w: 0.625,
+                h: 0.5
+            }
+        );
+        for _ in 0..3 {
+            a = rotate_crop_cw90(a)
+        }
+        assert_eq!(a, r)
+    }
+    #[test]
+    fn reject_invalid() {
+        for x in [f64::NAN, -1., 0.1] {
+            assert!(NormalizedRect {
+                x,
+                ..Default::default()
+            }
+            .validate()
+            .is_err())
+        }
+        assert!(EditState {
+            rotation_deg: 45,
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+    }
+}

@@ -3,4 +3,4 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 tools/bindings/generate_bindings.sh
-cargo ndk -p 29 -t arm64-v8a -t x86_64 -o target/android-jni build --locked --release -p pika-ffi --lib
+cargo ndk --platform 29 -t arm64-v8a -t x86_64 -o target/android-jni build --locked --release -p pika-ffi --lib
