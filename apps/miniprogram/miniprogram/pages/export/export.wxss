@@ -42,56 +42,96 @@
     transform: translateX(220%) skew(-24deg);
   }
 }
+.head { gap: 8rpx; }
+.head .current {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: inset 0 1px var(--highlight), 0 3rpx 9rpx #27170013;
+  font-weight: 600;
+}
+.head .row .dot, .marginControl .dot { width: 30rpx; height: 30rpx; }
+.head button:not([size]) { padding: 0 28rpx; min-height: 72rpx; font-weight: 600; }
 .stage {
-  margin: 24rpx -28rpx 0;
+  margin: 14rpx -28rpx 0;
   position: relative;
-  height: 37vh;
-  padding-top: 90rpx;
-  padding-bottom: 18rpx;
   display: flex;
   justify-content: center;
   align-items: center;
 }
 .queue {
   position: absolute;
-  left: 24rpx;
-  right: 24rpx;
-  top: 14rpx;
+  z-index: 2;
+  left: 16rpx;
+  right: 16rpx;
+  top: 12rpx;
+}
+.queue .row {
+  display: inline-flex;
+  padding: 6rpx;
+  gap: 10rpx;
+  background: #10111245;
+  border-radius: 999rpx;
 }
 .queue .pill {
   font-size: 22rpx;
-  min-height: 58rpx;
+  min-height: 50rpx;
+  padding: 0 20rpx;
+  background: #101112a6;
+  color: white;
+  box-shadow: inset 0 1px #ffffff30;
 }
 .thumb {
   border-radius: 50%;
-  width: 62rpx;
-  height: 62rpx;
+  width: 48rpx;
+  height: 48rpx;
   flex-shrink: 0;
 }
+.thumb.focus { border: none; box-shadow: 0 0 0 4rpx var(--accent); }
 .art {
   box-shadow: 0 10rpx 26rpx #0002;
-  transition:
-    width 0.25s,
-    height 0.25s;
+  transition: width 0.3s cubic-bezier(0.2,0.85,0.3,1.08), height 0.3s cubic-bezier(0.2,0.85,0.3,1.08);
 }
-.error {
-  position: absolute;
+.error { position: absolute; }
+.rail { margin: 12rpx 0; }
+.rail .pill { font-size: 24rpx; padding: 0 20rpx; min-height: 62rpx; gap: 8rpx; }
+.rail .icon { width: 32rpx; height: 32rpx; }
+.controls {
+  background: var(--surface);
+  border-radius: 36rpx;
+  padding: 0 14rpx 16rpx;
+  box-shadow: inset 0 1px var(--highlight), 0 10rpx 28rpx #2718060b;
 }
+.controls .panel { margin: 0; padding: 18rpx 6rpx; box-shadow: none; }
+.tabs { position: relative; gap: 0; }
 .tabs view {
   text-align: center;
   flex: 1;
   padding: 18rpx 0;
-  font-size: 28rpx;
+  font-size: 26rpx;
+  color: var(--muted);
 }
-.under {
-  color: var(--accent);
-  font-weight: 600;
-  border-bottom: 4rpx solid var(--accent);
+.tabs .indicator {
+  position: absolute;
+  bottom: 0;
+  width: 25%;
+  padding: 0;
+  transition: transform 0.32s cubic-bezier(0.2,0.85,0.3,1.12);
 }
+.indicator:after {
+  content: "";
+  display: block;
+  width: 44rpx;
+  height: 5rpx;
+  margin: auto;
+  border-radius: 99rpx;
+  background: var(--accent);
+}
+.tabs .under { color: var(--accent); font-weight: 600; }
 .card {
-  width: 145rpx;
-  height: 152rpx;
-  font-size: 23rpx;
+  box-sizing: border-box;
+  width: 124rpx;
+  height: 140rpx;
+  font-size: 22rpx;
   border-radius: 36rpx;
   background: var(--sub);
   display: flex;
@@ -99,70 +139,81 @@
   justify-content: center;
   flex-direction: column;
   gap: 12rpx;
+  transition: transform 0.17s;
 }
-.card.active {
-  background: #b8823425;
+.card:active, .dot:active { transform: scale(0.93); }
+.card.active { background: #b8823425; }
+.featured .row { gap: 10rpx; }
+.featured .card { width: 121rpx; flex-shrink: 0; }
+.featured .all {
+  width: 132rpx;
+  color: var(--accent);
+  border: 2rpx dashed var(--accent);
+  background: transparent;
+  font-weight: 600;
 }
-.all {
-  border: 2rpx dashed var(--muted);
-}
+.sheet input { width: 100%; }
 .mini {
-  width: 90rpx;
-  height: 64rpx;
+  box-sizing: border-box;
+  position: relative;
+  width: 88rpx;
+  height: 66rpx;
   padding: 6rpx;
   background: white;
   box-shadow: 0 4rpx 8rpx #0002;
 }
-.mini image {
-  width: 100%;
-  height: 100%;
+.mini image { display: block; width: 100%; height: 100%; }
+.brand, .travel, .fuji-recipe { padding: 2rpx 2rpx 16rpx; }
+.brand:after, .travel:after, .fuji-recipe:after {
+  content: "";
+  position: absolute;
+  bottom: 5rpx;
+  left: 8rpx;
+  width: 32rpx;
+  height: 4rpx;
+  background: #333;
+  box-shadow: 40rpx 0 #be9451;
 }
-.brand,
-.travel,
-.fuji-recipe {
-  border-bottom: 9rpx solid white;
+.travel { border-radius: 10rpx; overflow: hidden; }
+.fuji-recipe { width: 60rpx; }
+.polaroid { width: 62rpx; padding-bottom: 16rpx; }
+.poster { width: 50rpx; padding: 0 0 18rpx; }
+.poster:after {
+  content: "FOLIO";
+  position: absolute;
+  bottom: 1rpx;
+  left: 4rpx;
+  color: #191715;
+  font: bold 12rpx Georgia, serif;
 }
-.polaroid,
-.poster {
-  border-bottom: 16rpx solid white;
-  width: 68rpx;
-}
-.film,
-.film-scan,
-.camera-flip {
+.film, .film-scan {
   background: #222;
   border-top: 5rpx dashed #aaa;
   border-bottom: 5rpx dashed #aaa;
 }
-.none {
-  padding: 0;
-}
-.journey,
-.journey image {
-  border-radius: 24rpx;
-}
-.popout,
-.floating {
-  box-shadow: 0 6rpx 12rpx #0007;
-}
+.film-scan { width: 60rpx; }
+.none { padding: 0; }
+.journey, .journey image { border-radius: 24rpx; }
+.camera-flip { background: #222; border-radius: 10rpx; padding-right: 22rpx; }
+.torn { transform: rotate(-6deg); border-bottom: 4rpx dotted #aaa; }
+.popout image { transform: translate(6rpx,-9rpx); }
+.floating { box-shadow: 0 6rpx 12rpx #0007; padding: 10rpx; background: #bcab99; }
+.marginControl { background-color: var(--sub); font-size: 23rpx; gap: 14rpx; }
+.marginControl slider, .axes slider { margin: 0 10rpx; }
+.marginControl .mono, .axes .mono { min-width: 3ch; }
+.extras { margin-top: 16rpx; }
+.frameGrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12rpx; }
+.frameGrid .card { width: 100%; height: 150rpx; }
+.sheet .pill, .sheet button:not([size]) { background-color: var(--sub); min-height: 64rpx; }
+.presets .pill { flex: 1; font-size: 23rpx; padding: 0; }
+.sheet .save:not([size]) { width: 100%; min-height: 88rpx; font-size: 28rpx; }
+.saved { background: var(--sub); padding: 12rpx 20rpx; border-radius: 30rpx; margin-top: 16rpx; }
+.saved button:not([size]) { color: var(--accent); background: var(--surface); }
+.panel button { max-width: 100%; overflow-wrap: anywhere; }
 @media (max-height: 700px) {
-  .stage {
-    height: 29vh;
-  }
-  .rail {
-    margin: 10rpx 0;
-  }
-}
-.axes .mono {
-  min-width: 3ch;
-}
-.axes slider {
-  margin: 0 12rpx;
-}
-.head, .sheet .row {
-  flex-wrap: wrap;
-}
-.panel button {
-  max-width: 100%;
-  overflow-wrap: anywhere;
+  .rail { margin: 6rpx 0; }
+  .tabs view { padding: 12rpx 0; }
+  .tabs .indicator { padding: 0; }
+  .card { height: 128rpx; }
+  .frameGrid .card { height: 140rpx; }
 }

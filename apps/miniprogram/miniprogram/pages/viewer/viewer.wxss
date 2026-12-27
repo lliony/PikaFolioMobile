@@ -5,11 +5,11 @@
 .area,
 .gesture {
   width: 100vw;
-  height: 50vh;
+  height: 56vh;
 }
 .area {
   overflow: hidden;
-  margin: 16rpx -20rpx;
+  margin: 8rpx -20rpx;
 }
 .wide,
 .wide .gesture {
@@ -57,43 +57,48 @@
     linear-gradient(transparent 99%, #ffffffaa 99%);
   background-size: 33.333% 33.333%;
 }
+.viewerHead { gap: 10rpx; }
+.viewerHead .grow { text-align: center; font-weight: 600; }
+.viewerHead button:not([size]), .tools .circle, .stars {
+  min-height: 66rpx;
+  height: 66rpx;
+  background-color: #ffffff0f;
+  box-shadow: inset 0 0 0 1px #ffffff12, inset 0 1px #ffffff12;
+}
+.viewerHead button:not([size]) { padding: 0 18rpx; gap: 5rpx; }
+.viewerHead button.active:not([size]) { color: var(--accent); }
+.viewerHead .active .icon { width: 28rpx; height: 28rpx; }
+.viewerHead button.active:not([size]), .tools .circle.active {
+  box-shadow: inset 0 0 0 2rpx var(--accent);
+  background-color: #ddbd8b18;
+}
 .panel {
-  padding: 15rpx 22rpx;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid #ffffff12;
+  border-radius: 28rpx;
+  margin: 12rpx 0 18rpx;
+  padding: 12rpx 20rpx;
+  line-height: 1.35;
+  box-shadow: none;
 }
-.logo {
-  width: 62rpx;
-  height: 62rpx;
-  background: #fff;
-  border-radius: 14rpx;
-}
-.hist {
-  width: 145rpx;
-  height: 76rpx;
-}
-.stars {
-  gap: 0;
-  font-size: 35rpx;
-  color: #626366;
-  padding: 0 12rpx;
-}
-.star {
-  width: 36rpx;
-  height: 62rpx;
-}
-.circle {
-  width: 68rpx;
-  height: 68rpx;
-  min-height: 68rpx;
-}
-.between {
-  gap: 6rpx;
-}
-.viewer button:not([size]) {
-  padding: 0 18rpx;
-}
-.viewer .thumb {
+.logo { width: 62rpx; height: 62rpx; filter: brightness(0) invert(1); }
+.colorLogo { filter: none; }
+.hist { width: 144rpx; height: 80rpx; }
+.panel .mono { color: #dfdcd6; font-size: 21rpx; overflow-wrap: anywhere; }
+.stars { gap: 0; padding: 0 12rpx; }
+.star { width: 39rpx; height: 62rpx; }
+.tools .circle { width: 66rpx; }
+.tools { gap: 6rpx; }
+.filmstrip { margin: 10rpx 0 0; text-align: center; }
+.filmstrip .row { padding: 12rpx 6rpx 6rpx; }
+.filmstrip .thumb {
   flex-shrink: 0;
+  opacity: 0.72;
+  transition: transform 0.2s, opacity 0.2s;
 }
-.panel .mono {
-  overflow-wrap: anywhere;
+.filmstrip .focus {
+  opacity: 1;
+  transform: translateY(-6rpx);
+  border: none;
+  box-shadow: 0 0 0 4rpx var(--accent);
 }

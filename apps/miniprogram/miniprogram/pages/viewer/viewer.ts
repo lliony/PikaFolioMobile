@@ -24,10 +24,13 @@ function cancelTap() {
   timer = undefined
   last = 0
 }
-function fit(p: Photo) {
+function stageWidth(ratio: number, hidden: boolean) {
+  const w = wx.getWindowInfo()
+  return Math.min(w.windowWidth, ratio * w.windowHeight * (hidden ? 0.86 : 0.56))
+}
+function fit(p: Photo, hidden: boolean) {
   const r = aspect(p),
-    w = wx.getWindowInfo(),
-    width = Math.min(w.windowWidth, r * w.windowHeight * 0.49)
+    width = stageWidth(r, hidden)
   const a = 100 / p.crop.w,
     b = 100 / p.crop.h
   return {
@@ -96,7 +99,7 @@ Page({
       zoom: 1,
       panX: 0,
       panY: 0,
-      ...fit(p),
+      ...fit(p, this.data.hide),
     })
   },
   async histogram() {
@@ -174,7 +177,7 @@ Page({
     if (now - last < 280) {
       const w = wx.getWindowInfo(),
         p = this.data.p
-      const shown = Math.min(w.windowWidth, aspect(p) * w.windowHeight * 0.49)
+      const shown = stageWidth(aspect(p), this.data.hide)
       this.setData({
         panX: 0,
         panY: 0,
@@ -194,9 +197,12 @@ Page({
       last = now
       timer = setTimeout(
         () =>
-          this.setData({ hide: !this.data.hide }, () => {
-            if (!this.data.hide && this.data.showInfo) this.histogram()
-          }),
+          this.setData(
+            { hide: !this.data.hide, ...fit(this.data.p, !this.data.hide) },
+            () => {
+              if (!this.data.hide && this.data.showInfo) this.histogram()
+            },
+          ),
         280,
       )
     }
@@ -236,9 +242,8 @@ Page({
     const zoom = gesture.span
       ? Math.max(1, Math.min(4, (gesture.zoom * span) / gesture.span))
       : gesture.zoom
-    const w = wx.getWindowInfo(),
-      ratio = aspect(this.data.p)
-    const width = Math.min(w.windowWidth, ratio * w.windowHeight * 0.49)
+    const ratio = aspect(this.data.p)
+    const width = stageWidth(ratio, this.data.hide)
     const bound = (n: number, size: number) => {
       const max = (size * (zoom - 1)) / 2
       return Math.min(max, Math.max(-max, n))

@@ -18,7 +18,7 @@ Page({
     multi: false,
     ids: [] as string[],
     stack: true,
-    groups: [] as { date: string; key: string; items: Tile[] }[],
+    groups: [] as { date: string; day: string; month: string; key: string; items: Tile[] }[],
     filters: ['全部', '留旗', '四星+', '待导出', 'RAW+JPG', '器材', '弃旗'],
     sorts: ['最新', '最早', '星级', '文件名'],
   },
@@ -44,7 +44,13 @@ Page({
         }
       let group = groups[groups.length - 1]
       if (!group || group.date !== date) {
-        group = { date, key: p.id, items: [] }
+        group = {
+          date,
+          day: date.slice(8),
+          month: date.slice(0, 7).replace('-', ' / '),
+          key: p.id,
+          items: [],
+        }
         groups.push(group)
       }
       group.items.push(tile)
@@ -56,6 +62,10 @@ Page({
       theme: theme(),
       sets: ['全部集合', ...db.state.sets.map((s) => s.name)],
     })
+  },
+  clearSearch() {
+    this.setData({ query: '' })
+    this.refresh()
   },
   change(e: Input) {
     const k = e.currentTarget.dataset.key

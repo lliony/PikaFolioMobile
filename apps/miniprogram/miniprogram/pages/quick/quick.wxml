@@ -1,9 +1,9 @@
 <wxs module="sel">
   module.exports.has=function(ids,id){return ids.indexOf(id)!==-1}
 </wxs>
-<view class="screen {{theme}}" style="padding-top:{{top}}px">
-  <view class="row">
-    <button aria-label="返回" bindtap="back">
+<view class="screen {{theme}}" style="padding-top:{{navTop}}px">
+  <view class="row subnav" style="min-height:{{navHeight}}px;padding-right:{{capsuleRight}}px">
+    <button class="circle" aria-label="返回" bindtap="back">
       <image class="icon" src="/icons/back.svg"/>
     </button>
     <view class="serif">PikaSync</view>
@@ -48,7 +48,7 @@
         <text class="cut">{{item.name}}</text>
       </label>
     </checkbox-group>
-    <view class="row section">
+    <view class="row section modes">
       <view class="pill {{mode===index?'selected':''}}" wx:for="{{['原图','装裱 JPG','2048 预览']}}" wx:key="*this" data-i="{{index}}" bindtap="mode">{{item}}</view>
     </view>
     <button disabled="{{busy||!upload||!outgoing.length}}" class="primary" data-k="send" bindtap="transfer">发送到桌面 · {{outgoing.length}}</button>

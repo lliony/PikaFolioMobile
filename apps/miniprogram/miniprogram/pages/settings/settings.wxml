@@ -1,6 +1,6 @@
-<view class="screen {{theme}}" style="padding-top:{{top}}px">
-  <view class="row">
-    <button aria-label="返回" bindtap="back">
+<view class="screen {{theme}}" style="padding-top:{{navTop}}px">
+  <view class="row subnav" style="min-height:{{navHeight}}px;padding-right:{{capsuleRight}}px">
+    <button class="circle" aria-label="返回" bindtap="back">
       <image class="icon" src="/icons/back.svg"/>
     </button>
     <view class="heading">设置与诊断</view>

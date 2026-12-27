@@ -28,6 +28,15 @@ export async function hash(path: string) {
   for (let i = 0; i < a.length; i += 4) g.push(a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114)
   return dhash(g)
 }
+// 预览舞台和位图共用同一组尺寸，导出分辨率仍由输出设置决定。
+export function previewSize(ratio: number) {
+  const w = wx.getWindowInfo()
+  const stageHeight = w.windowHeight * (w.windowHeight <= 700 ? 0.36 : 0.44)
+  const width = Math.min(w.windowWidth * 0.98, (stageHeight - 12) / ratio)
+  const height = width * ratio
+  const limit = Math.min(1440, Math.ceil(Math.max(width, height) * w.pixelRatio))
+  return { stageHeight, width, height, limit }
+}
 export async function draw(c: Canvas, s: Scene, limit: number, current = () => true) {
   const logo = brandData(s.style.brand || s.photos[0].meta.make || '')
   const images = await Promise.all(s.photos.map((p) => load(c, p.path)))

@@ -62,9 +62,15 @@ export function theme() {
 }
 export function inset() {
   const w = wx.getWindowInfo(),
-    m = wx.getMenuButtonBoundingClientRect()
+    m = wx.getMenuButtonBoundingClientRect(),
+    navTop = w.statusBarHeight || 20,
+    navHeight = m.height ? m.height + 2 * Math.max(4, m.top - navTop) : 44,
+    capsuleRight = m.left ? w.windowWidth - m.left + 8 : 104
   return {
-    top: Math.max(m.bottom + 8, (w.statusBarHeight || 20) + 44),
+    navTop,
+    navHeight,
+    capsuleRight,
+    top: Math.max((m.bottom || 0) + 6, navTop + navHeight),
     bottom: w.safeArea ? Math.max(0, w.screenHeight - w.safeArea.bottom) : 0,
   }
 }

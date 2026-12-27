@@ -1,6 +1,6 @@
 <view class="screen dark viewer" style="padding-top:{{top}}px">
-  <view class="row" wx:if="{{!hide}}">
-    <button bindtap="back" aria-label="返回">
+  <view class="row viewerHead" wx:if="{{!hide}}">
+    <button class="circle" bindtap="back" aria-label="返回">
       <image class="icon" src="/icons/back.svg"/>
     </button>
     <view class="grow cut">
@@ -8,7 +8,7 @@
       <view class="note">{{index+1}} / {{photos.length}}</view>
     </view>
     <button bindtap="share" aria-label="分享原图">分享</button>
-    <button bindtap="queue" class="{{p.queue?'active':''}}">{{p.queue?'✓ 待导出':'加入导出'}}</button>
+    <button bindtap="queue" class="{{p.queue?'active':''}}"><image wx:if="{{p.queue}}" class="icon" src="/icons/check.svg"/>{{p.queue?'待导出':'加入导出'}}</button>
   </view>
   <view class="area {{hide?'wide':''}}">
     <view class="gesture" catchtouchmove="motion" bindtap="tap" bindtouchstart="start" bindlongpress="hold" bindtouchend="release" bindtouchcancel="cancel">
@@ -29,7 +29,7 @@
       </view>
     </scroll-view>
     <view class="panel row" wx:if="{{showInfo}}">
-      <image wx:if="{{logo}}" src="{{logo}}" class="logo" mode="aspectFit"/>
+      <image wx:if="{{logo}}" src="{{logo}}" class="logo {{logo==='/logos/leica.png'?'colorLogo':''}}" mode="aspectFit"/>
       <view class="grow">
         <view class="cut">{{p.meta.model||'未记录机型'}}</view>
         <view class="note cut">{{p.meta.lens||''}} {{p.meta.date||''}}</view>
@@ -37,7 +37,7 @@
       </view>
       <canvas type="2d" id="hist" class="hist"/>
     </view>
-    <view class="between">
+    <view class="between tools">
       <view class="pill stars">
         <image wx:for="{{[1,2,3,4,5]}}" wx:key="*this" aria-role="button" bindtap="rate" data-n="{{item}}" aria-label="{{item}} 星" src="/icons/{{p.stars>=item?'star-filled':'star'}}.svg" mode="aspectFit" class="star"/>
       </view>
@@ -45,7 +45,7 @@
         <image class="icon" src="/icons/{{item}}.svg"/>
       </view>
     </view>
-    <scroll-view scroll-x class="rail" scroll-into-view="frame{{index}}">
+    <scroll-view scroll-x class="rail filmstrip" scroll-into-view="frame{{index}}">
       <view class="row">
         <image wx:for="{{photos}}" wx:key="id" id="frame{{index}}" class="thumb {{item.id===p.id?'focus':''}}" src="{{item.path}}" data-i="{{index}}" aria-role="button" aria-label="查看 {{item.name}}" bindtap="pick" mode="aspectFill"/>
       </view>

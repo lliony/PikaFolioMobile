@@ -4,6 +4,7 @@ page {
   background: #101112;
 }
 .light {
+  --highlight: #ffffffeb;
   --bg: #f7f7f6;
   --surface: #ffffff;
   --sub: #f0f0ee;
@@ -17,6 +18,7 @@ page {
   --reject: #c73933;
 }
 .dark {
+  --highlight: #ffffff20;
   --bg: #141516;
   --surface: #1d1e20;
   --sub: #26272a;
@@ -83,7 +85,8 @@ button,
   margin: 28rpx 0 18rpx;
 }
 .panel {
-  background: var(--surface);
+  background: linear-gradient(#ffffff06, transparent), var(--surface);
+  box-shadow: inset 0 1px var(--highlight), 0 8rpx 28rpx #27160409;
   border-radius: 34rpx;
   padding: 26rpx;
   margin: 20rpx 0;
@@ -107,9 +110,9 @@ button:not([size]),
   justify-content: center;
   background-color: var(--surface);
   color: var(--text);
-  background-image: linear-gradient(#ffffff0f, #00000003);
+  background-image: linear-gradient(#ffffff12, #311c0606);
   box-shadow:
-    inset 0 1px #ffffff22,
+    inset 0 1px var(--highlight),
     0 4rpx 12rpx #20160808;
   transition: transform 0.17s;
 }
@@ -124,15 +127,18 @@ button:active,
 button.primary,
 .primary,
 .selected {
+  --highlight: #ffffff44;
   background-color: var(--accent) !important;
   color: var(--on) !important;
 }
 button[disabled] {
   opacity: 0.45;
 }
+button.circle:not([size]),
 .circle {
-  width: 74rpx;
-  height: 74rpx;
+  min-height: 68rpx;
+  width: 68rpx;
+  height: 68rpx;
   padding: 0;
   border-radius: 50%;
 }
@@ -162,7 +168,8 @@ input {
   position: fixed;
   inset: 0;
   z-index: 20;
-  background: #0008;
+  background: #08060480;
+  animation: fade 0.22s ease-out;
 }
 .sheet {
   position: absolute;
@@ -172,7 +179,8 @@ input {
   border-radius: 60rpx 60rpx 0 0;
   background: var(--surface);
   padding: 20rpx 32rpx calc(50rpx + env(safe-area-inset-bottom));
-  max-height: 74vh;
+  box-sizing: border-box;
+  max-height: 82vh;
   overflow-y: auto;
   animation: rise 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.07);
 }
@@ -204,8 +212,15 @@ input {
   width: 38rpx;
   height: 38rpx;
 }
-.dark .icon {
-  filter: invert(1);
+.dark .icon,
+.viewer .icon,
+.light .primary .icon,
+.light .selected .icon {
+  filter: brightness(0) invert(1);
+}
+.dark .primary .icon,
+.dark .selected .icon {
+  filter: none;
 }
 .keep {
   color: var(--keep);
@@ -225,4 +240,17 @@ input {
 }
 .focus {
   border: 4rpx solid var(--accent);
+}
+@keyframes fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.subnav {
+  gap: 22rpx;
+  font-size: 40rpx;
+}
+.subnav .heading { font-size: inherit; }
+.subnav .serif { font-size: 44rpx; }
+@media (prefers-reduced-motion: reduce) {
+  .screen .mask, .screen .sheet, .screen .sheen:before { animation: none; }
 }

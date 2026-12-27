@@ -1,3 +1,14 @@
-.panel .pill {
-  padding: 0 18rpx;
+.panel input.section { width: 100%; }
+.modes {
+  background: var(--sub);
+  padding: 6rpx;
+  border-radius: 999rpx;
+  gap: 0;
+}
+.modes .pill {
+  flex: 1;
+  padding: 0;
+  min-height: 64rpx;
+  background: transparent;
+  box-shadow: none;
 }

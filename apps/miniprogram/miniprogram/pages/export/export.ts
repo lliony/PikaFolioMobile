@@ -1,5 +1,5 @@
 import { db, queue, inset, theme, Tap, Input, ds, prompt, toast } from '../../services/store'
-import { node, draw, output } from '../../services/canvas'
+import { node, draw, output, previewSize } from '../../services/canvas'
 import {
   choose,
   read,
@@ -64,6 +64,7 @@ Page({
     brands: ['自动', ...brands],
     papers: ['#ffffff', '#181818', '#f6efdd', '#324541'],
     presets: [] as string[],
+    stageHeight: 0,
     width: 0,
     height: 0,
     error: '',
@@ -185,16 +186,12 @@ Page({
     if (!this.data.list.length) return
     const s = this.scene(),
       geometry = plan(s),
-      r = geometry.height / 1000,
-      w = wx.getWindowInfo(),
-      width = Math.min(
-        w.windowWidth * 0.98,
-        (w.windowHeight * (w.windowHeight <= 700 ? 0.285 : 0.365)) / r,
-      )
+      { stageHeight, width, height, limit } = previewSize(geometry.height / 1000)
     const cell = geometry.grid?.cells[this.data.index]
     this.setData({
       width,
-      height: width * r,
+      height,
+      stageHeight,
       error: '',
       x: Math.round(cell?.x || 0),
       y: Math.round(cell?.y || 0),
@@ -202,12 +199,7 @@ Page({
     try {
       const c = await node('preview')
       if (serial !== revision) return
-      const redraw = await draw(
-        c,
-        s,
-        Math.min(1440, Math.ceil(Math.max(width, width * r) * w.pixelRatio)),
-        () => serial === revision,
-      )
+      const redraw = await draw(c, s, limit, () => serial === revision)
       if (serial === revision && s.kind === 'freeform') repaint = redraw
     } catch {
       if (serial === revision) this.setData({ error: '预览失败，点击重试或检查图片' })
