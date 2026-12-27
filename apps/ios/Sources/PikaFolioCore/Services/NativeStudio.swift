@@ -49,10 +49,21 @@ extension PhotoAsset {
         exifOriented = edit.exifOriented
     }
 
-    public func job(_ spec: BorderSpec) throws -> FrameJob {
-        guard let url = fileURL else { throw StudioIssue.missing }
-        let caption = spec.captionText.isEmpty ?
-            "\(exif.camera)  \(exif.lens)\n\(exif.focalLength)  \(exif.aperture)  \(exif.shutter)  \(exif.iso)" : spec.captionText
+    public func job(_ spec: BorderSpec, directory: URL? = nil) throws -> FrameJob {
+        if systemID != nil, let directory {
+            let bytes = try originalData()
+            var copy = try PhotoAsset.imported(bytes, temporaryDirectory: directory)
+            copy.rotationDeg = rotationDeg
+            copy.crop = crop
+            copy.dateDay = dateDay
+            return try copy.job(spec, directory: directory)
+        }
+        guard let url = directory.flatMap({ dir in localIdentifier.map { dir.appending(path: $0) } })
+                ?? fileURL else { throw StudioIssue.missing }
+        let title = spec.captionText.isEmpty ? "\(exif.camera)  \(exif.lens)" : spec.captionText
+        let detail = spec.subtitle.flatMap { $0.isEmpty ? nil : $0 } ??
+            "\(exif.focalLength)  \(exif.aperture)  \(exif.shutter)  \(exif.iso)"
+        let caption = title + "\n" + detail
         let make = exif.make?.trimmingCharacters(in: .whitespacesAndNewlines)
         let detectedBrand = make.flatMap { $0.isEmpty ? nil : $0 } ?? exif.camera
         return FrameJob(id: id, source: PhotoSource(path: url.path, edits: nativeEdits),
@@ -134,8 +145,10 @@ public struct StudioTask: Sendable, Equatable, Identifiable {
         if tiff && !isClean { throw StudioIssue.render("16 位 TIFF 仅适用于净图") }
         let format: FileFormat = tiff ? .tiff16 : (webp ? .webp : (png ? .png : .jpg))
         if let countIssue { throw StudioIssue.render(countIssue) }
-        var jobs = try assets.map { try $0.job(border) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let staging = dir.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        var jobs = try assets.map { try $0.job(border, directory: $0.systemID == nil ? nil : staging) }
         if let layout {
             let url = dir.appending(path: UUID().uuidString + (png ? ".png" : ".jpg"))
             let spec = CollageSpec(kind: layout, longEdge: edge, margin: edge/40, gap: edge/100, rgba: 0xffffffff, displayP3: displayP3)

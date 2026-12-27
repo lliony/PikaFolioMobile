@@ -59,6 +59,12 @@ impl From<d::Asset> for LibraryAsset {
     }
 }
 #[derive(uniffi::Record)]
+pub struct SavedPreset {
+    pub id: i64,
+    pub name: String,
+    pub spec: String,
+}
+#[derive(uniffi::Record)]
 pub struct Album {
     pub id: i64,
     pub name: String,
@@ -77,6 +83,7 @@ pub struct SearchFilter {
     pub format: String,
     pub collection: Option<i64>,
     pub keyword: String,
+    pub tags: Vec<i64>,
     pub order: OrderBy,
     pub descending: bool,
 }
@@ -139,6 +146,7 @@ impl CatalogHandle {
             format,
             collection,
             keyword,
+            tags,
             order,
             descending,
         } = filter;
@@ -156,6 +164,7 @@ impl CatalogHandle {
                 format,
                 collection,
                 keyword,
+                tags,
                 sort,
                 descending,
             })?
@@ -177,6 +186,38 @@ impl CatalogHandle {
     }
     pub fn toggle_queue(&self, id: String) -> Api<AssetEdits> {
         Ok(self.lock()?.toggle_queue(key(&id)?)?.into())
+    }
+    pub fn create_tag(&self, name: String) -> Api<i64> {
+        Ok(self.lock()?.create_tag(&name)?)
+    }
+    pub fn tags(&self, asset: Option<String>) -> Api<Vec<Album>> {
+        Ok(self
+            .lock()?
+            .tags(asset.as_deref().map(key).transpose()?)?
+            .into_iter()
+            .map(|(id, name)| Album { id, name })
+            .collect())
+    }
+    pub fn delete_tag(&self, id: i64) -> Api<()> {
+        Ok(self.lock()?.delete_tag(id)?)
+    }
+    pub fn tag_assets(&self, tag: i64, ids: Vec<String>, include: bool) -> Api<()> {
+        let keys = ids.iter().map(|s| key(s)).collect::<Api<Vec<_>>>()?;
+        Ok(self.lock()?.tag_assets(tag, &keys, include)?)
+    }
+    pub fn save_preset(&self, name: String, spec: String) -> Api<i64> {
+        Ok(self.lock()?.save_preset(&name, &spec)?)
+    }
+    pub fn list_presets(&self) -> Api<Vec<SavedPreset>> {
+        Ok(self
+            .lock()?
+            .list_presets()?
+            .into_iter()
+            .map(|(id, name, spec)| SavedPreset { id, name, spec })
+            .collect())
+    }
+    pub fn delete_preset(&self, id: i64) -> Api<()> {
+        Ok(self.lock()?.delete_preset(id)?)
     }
     pub fn create_collection(&self, name: String) -> Api<i64> {
         Ok(self.lock()?.create_collection(&name)?)

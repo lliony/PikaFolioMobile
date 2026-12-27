@@ -68,6 +68,8 @@ public struct ExifSummary: Codable, Equatable, Sendable {
 public struct PhotoAsset: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let localIdentifier: String?
+    public var takenAt: Int64?
+    public var systemID: String?
     public var title: String
     public var filename: String
     public var dateDay: String
@@ -173,6 +175,7 @@ public struct BorderSpec: Codable, Equatable, Sendable {
     public var showCaption: Bool
     public var showWatermark: Bool
     public var captionText = ""
+    public var subtitle: String?
     public var watermarkText = "PikaFolio"
     public var outside = false
     public var watermarkFile: String?

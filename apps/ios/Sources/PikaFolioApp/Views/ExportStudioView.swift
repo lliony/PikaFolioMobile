@@ -123,9 +123,9 @@ public struct ExportStudioView: View {
                 }
                 .buttonStyle(PikaScaleButtonStyle())
 
-                Button { store.toggleCrop(for: photo.id) } label: {
+                Menu { CropChoices(store: store, photo: photo) } label: {
                     PikaCeramicPill(palette: p) {
-                        Label(photo.crop == .full ? "原图" : "1:1", systemImage: "crop")
+                        Label(photo.cropLabel, systemImage: "crop")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(p.text)
                     }
@@ -388,7 +388,11 @@ public struct ExportStudioView: View {
     @ViewBuilder private func parameters(_ photo: PhotoAsset, _ spec: BorderSpec) -> some View {
         if activeTab == .caption {
             Toggle("显示信息条", isOn: field(photo, \.showCaption))
-            TextField("留空使用相机、镜头及拍摄参数", text: field(photo, \.captionText))
+            TextField("主标题 / 机型", text: field(photo, \.captionText))
+                .textFieldStyle(.roundedBorder).disabled(!spec.showCaption)
+            TextField("拍摄参数 / 地点日期", text: Binding(get: { spec.subtitle ?? "" }, set: { value in
+                store.updateBorderSpec(for: photo.id) { $0.subtitle = value }
+            }))
                 .textFieldStyle(.roundedBorder).disabled(!spec.showCaption)
         } else if activeTab == .watermark {
             HStack {
@@ -405,6 +409,7 @@ public struct ExportStudioView: View {
                 Toggle("框外", isOn: field(photo, \.outside)).fixedSize()
             }.disabled(!spec.showWatermark)
         } else {
+            PresetStrip(store: store, photo: photo)
             HStack {
                 Button("经典留白") { store.updateBorderSpec(for: photo.id) { $0 = .default } }
                 Button("极简白边") { store.updateBorderSpec(for: photo.id) {

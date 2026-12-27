@@ -100,13 +100,8 @@ public struct PikaRGBHistogramView: View {
         .background(Color.black.opacity(0.65))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .task(id: asset.id) {
-            guard let url = asset.fileURL else { return }
             let result = await Task.detached { () -> [[Int]] in
-                guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-                      let image = CGImageSourceCreateThumbnailAtIndex(src, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways:true,
-                        kCGImageSourceThumbnailMaxPixelSize:128
-                      ] as CFDictionary),
+                guard let image = asset.thumbnail(edge: 128),
                       let ctx = CGContext(data: nil, width: 96, height: 96, bitsPerComponent: 8, bytesPerRow: 384,
                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
                       let data = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return [] }
@@ -141,14 +136,8 @@ public struct PhotoArtPlaceholder: View {
             }
         }
         .task(id: asset.id) {
-            guard let url = asset.fileURL else { return }
-            let loaded = await Task.detached {
-                guard let src = CGImageSourceCreateWithURL(url as CFURL,nil) else { return nil as CGImage? }
-                return CGImageSourceCreateThumbnailAtIndex(src,0,[
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 1600
-                ] as CFDictionary)
-            }.value
+            image = nil
+            let loaded = await Task.detached { asset.thumbnail(edge: 960) }.value
             if !Task.isCancelled { image = loaded }
         }
     }

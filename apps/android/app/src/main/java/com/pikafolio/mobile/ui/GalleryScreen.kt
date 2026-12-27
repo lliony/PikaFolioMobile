@@ -1,5 +1,6 @@
 package com.pikafolio.mobile.ui
 
+import uniffi.pika_core.OrderBy
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -50,7 +51,16 @@ fun GalleryScreen(
             }
         }) { Text("创建") } })
     
-    val visible = photos.filter { state.album == null || it.uri in state.members }.filter {
+    val comparator = when (state.sort) {
+        OrderBy.DATE -> compareBy<Photo> { it.takenAt }
+        OrderBy.NAME -> compareBy { it.name.lowercase() }
+        OrderBy.RATING -> compareBy { it.rating }
+    }
+    val query = state.keyword.trim()
+    val visible = photos.filter {
+        (state.tagIds.isEmpty() || it.catalogId in state.tagged) &&
+            (query.isEmpty() || it.name.contains(query,true) || it.location.contains(query,true) || it.camera.contains(query,true))
+    }.sortedWith(if (state.descending) comparator.reversed() else comparator).filter { state.album == null || it.uri in state.members }.filter {
         when (filter) {
             1 -> it.flag == 1
             2 -> it.rating >= 4
@@ -64,15 +74,18 @@ fun GalleryScreen(
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            AsyncImage("file:///android_asset/pika-icon.png", null, Modifier.size(34.dp).clip(CircleShape))
+            AsyncImage(LocalContext.current.applicationInfo.icon, null, Modifier.size(34.dp).clip(CircleShape))
             Column(Modifier.weight(1f).padding(start = 8.dp).clickable(onClick = switchSource)) {
                 Text("PikaFolio", fontFamily = FontFamily.Serif, fontSize = 23.sp, color = c.text, fontWeight = FontWeight.SemiBold)
                 Text("${if (device) "系统相册" else "示例画册"} · ${photos.size} 张", color = c.secondary, fontSize = 12.sp)
             }
             IconButton({ quick = true }) { Icon(Icons.Outlined.SwapHoriz,"局域网快传",tint = c.accent) }
-            IconButton(theme) { Icon(if (dark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,"切换主题", tint = c.accent) }
+            var settings by remember { mutableStateOf(false) }
+            IconButton({ settings = true }) { Icon(Icons.Outlined.Settings,"设置", tint = c.accent) }
+            if (settings) SettingsSheet(dark,theme) { settings = false }
             Capsule(if (multi) "完成" else "多选", selected = multi) { multi = !multi; selected = emptySet() }
         }
+        SearchTools(state,photos.filter { it.uri in selected }) { selected = emptySet() }
         if (device) Rail {
             Text(message.ifEmpty { "系统相册" }, fontSize = 12.sp, color = c.secondary)
             Capsule("管理授权", onClick = permissions)
@@ -104,8 +117,8 @@ fun GalleryScreen(
             if (visible.isEmpty()) Text("暂无照片 · 切换筛选或画册", Modifier.align(Alignment.Center), color = c.secondary)
             LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = if (multi) 78.dp else 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                visible.groupBy { it.day }.forEach { (date, group) ->
-                    item {
+                visible.groupBy { if (state.sort == OrderBy.DATE) it.day else null }.forEach { (date, group) ->
+                    if (date != null) item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("%02d".format(date.dayOfMonth), fontSize = 42.sp, fontFamily = FontFamily.Serif, color = c.text)
                             Text("${date.year} 年 ${date.monthValue} 月", Modifier.padding(start = 10.dp), fontSize = 13.sp, color = c.secondary)

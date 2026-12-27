@@ -29,7 +29,7 @@ private val chineseFontPath by lazy {
 data class Mat(val kind: FrameKind = FrameKind.BRAND, val width: Float = 6f, val caption: Boolean = true,
     val watermark: String = "", val outside: Boolean = false, val captionText: String = "", val png: String? = null, val mask: String? = null,
     val brand: String? = null, val film120: Boolean = false, val phone: Boolean = false,
-    val zoom: Double = 1.0, val recipe: FilmRecipe = FilmRecipe.CHROME) {
+    val zoom: Double = 1.0, val recipe: FilmRecipe = FilmRecipe.CHROME, val subtitle: String = "") {
     val film get() = kind == FrameKind.FILM
     fun spec() = FrameSpec(kind, width.toDouble(), if (film) 0x191919ffu else 0xffffffffu, 2.2, caption)
 }
@@ -47,13 +47,15 @@ object CoreBridge {
         val raw = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             val w = info.size.width
             val h = info.size.height
-            val scale = minOf(1.0, edge.toDouble() / maxOf(w, h))
+            if (edge == 0) require(w.toLong() * h <= 50_000_000L) { "源图超出内存上限" }
+            val scale = if (edge == 0) 1.0 else minOf(1.0, edge.toDouble() / maxOf(w, h))
             decoder.setTargetSize(maxOf(1, (w * scale).toInt()), maxOf(1, (h * scale).toInt()))
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
         }
-        val width = if (photo.square) minOf(raw.width, raw.height) else raw.width
-        val height = if (photo.square) width else raw.height
+        val swapped = photo.rotation % 180 != 0
+        val width = (raw.width * if (swapped) photo.crop.h else photo.crop.w).toInt().coerceIn(1,raw.width)
+        val height = (raw.height * if (swapped) photo.crop.w else photo.crop.h).toInt().coerceIn(1,raw.height)
         Bitmap.createBitmap(raw, (raw.width-width)/2, (raw.height-height)/2, width, height,
             Matrix().apply { postRotate(photo.rotation.toFloat()) }, true)
     }
@@ -87,7 +89,7 @@ object CoreBridge {
             edits.exifOriented = false
         } else {
             file.outputStream().use {
-                check(bitmap(context,p.copy(rotation = 0,square = false),edge).compress(Bitmap.CompressFormat.PNG,100,it))
+                check(bitmap(context,p.copy(rotation = 0,crop = com.pikafolio.mobile.media.fullCrop()),edge).compress(Bitmap.CompressFormat.PNG,100,it))
             }
         }
         return PhotoSource(file.path,edits)
@@ -98,8 +100,8 @@ object CoreBridge {
         format: FileFormat, quality: Int, token: ExportToken, preview: Boolean, displayP3: Boolean = false,
         preserveExif: Boolean = true, adobe: Boolean = false, movie: Uri? = null): Bitmap? = withContext(Dispatchers.IO) {
         check(linked)
-        val dir = File(context.cacheDir, UUID.randomUUID().toString())
-        check(dir.mkdir())
+        val dir = File(if (preview) context.cacheDir.resolve("previews") else context.cacheDir, UUID.randomUUID().toString())
+        check(dir.mkdirs())
         try {
             val sources = photos.mapIndexed { i,p -> ensureActive(); stage(context,dir,i,p,edge) }
             ensureActive()
@@ -107,7 +109,10 @@ object CoreBridge {
                 val src = sources.single()
                 val photo = photos.single()
                 val (brand, caption) = metadata(File(src.path), photo)
-                val text = mat.captionText.ifBlank { caption }.ifBlank { "${photo.day}   ${photo.type}" }
+                val auto = caption.ifBlank { "${photo.day}   ${photo.type}" }
+                val title = mat.captionText.ifBlank { auto.substringBefore('\n') }
+                val detail = mat.subtitle.ifBlank { auto.substringAfter('\n',"") }
+                val text = listOf(title,detail).filter { it.isNotBlank() }.joinToString("\n")
                 val job = FrameJob("photo",src,null,text,mat.watermark,mat.outside,
                     FrameStyle(mat.brand ?: brand, chineseFontPath, mat.png, false, photo.day.toString(),
                         mat.recipe.title, mat.recipe.parameters, mat.film120, mat.phone, null, mat.mask, mat.zoom, 0.0, 0.0))

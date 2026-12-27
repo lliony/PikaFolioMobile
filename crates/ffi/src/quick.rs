@@ -406,6 +406,7 @@ mod tests {
         assert!(Path::new(&path).starts_with(dir.path()));
         assert_eq!(
             db.search(SearchFilter {
+                tags: vec![],
                 min_rating: 0,
                 flag: None,
                 queued: None,

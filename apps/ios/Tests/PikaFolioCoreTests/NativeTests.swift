@@ -12,6 +12,56 @@ final class NativeTests: XCTestCase {
         return url
     }
 
+    func testTagsPresetsAndCropAfterReopen() throws {
+        let path = try temp().appending(path: "library.sqlite").path
+        let store = PikaStore(catalogPath: path)
+        let id = store.assets[0].id
+        store.createTag("山")
+        store.createTag("展览")
+        for tag in store.tags {
+            store.selectedBatchIds = [id]
+            store.tagBatch(tag.id, include: true)
+        }
+        for ratio in CropRatio.allCases {
+            store.setCrop(ratio, for: id)
+            XCTAssertEqual(store.assets[0].cropLabel, ratio.rawValue)
+        }
+        store.rotateCW90(for: id)
+        store.globalBorderSpec.recipe = .acros
+        store.globalBorderSpec.captionText = "雪山"
+        store.globalBorderSpec.subtitle = "京都 · 十月"
+        store.savePreset("纪实", for: id)
+        let again = PikaStore(catalogPath: path)
+        XCTAssertEqual(again.tags.count, 2)
+        again.keyword = "l100"
+        again.filterTags(Set(again.tags.map(\.id)))
+        XCTAssertEqual(again.filteredAssets.map(\.id), [id])
+        XCTAssertEqual(again.assets[0].croppedAspect, 1 / 2.35, accuracy: 1e-6)
+        let preset = try XCTUnwrap(again.presets.first)
+        again.globalBorderSpec = .default
+        again.applyPreset(preset, for: id)
+        XCTAssertEqual(again.globalBorderSpec, store.globalBorderSpec)
+        XCTAssertEqual(try again.assets[0].job(again.globalBorderSpec).caption, "雪山\n京都 · 十月")
+        again.deletePreset(preset.id)
+        XCTAssertTrue(again.presets.isEmpty)
+        again.selectedBatchIds = [id]
+        again.tagBatch(try XCTUnwrap(again.tags.first).id, include: false)
+        XCTAssertTrue(again.filteredAssets.isEmpty)
+        XCTAssertNil(again.issue)
+    }
+
+    func testCacheOnlyRemovesStaging() throws {
+        let root = try temp()
+        let cache = root.appending(path: "previews")
+        let original = root.appending(path: "original")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data([1,2,3]).write(to: original)
+        try Data([1,2]).write(to: cache.appending(path: "input"))
+        XCTAssertEqual(try PreviewCache.clear(cache), 2)
+        XCTAssertEqual(try PreviewCache.clear(cache), 0)
+        XCTAssertEqual(try Data(contentsOf: original), Data([1,2,3]))
+    }
+
     func testStoredSelectionAndCollection() throws {
         let db = try temp().appending(path: "pika.db").path
         let store = PikaStore(catalogPath: db)
@@ -158,6 +208,15 @@ extension NativeTests {
         memset(CVPixelBufferGetBaseAddress(buffer), 0, CVPixelBufferGetDataSize(buffer))
         CVPixelBufferUnlockBaseAddress(buffer, [])
         for index in 0...2 {
+            let deadline = Date.now.addingTimeInterval(10)
+            while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing, Date.now < deadline else {
+                    XCTFail(writer.error?.localizedDescription ?? "等待视频写入超时")
+                    writer.cancelWriting()
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(5))
+            }
             XCTAssertTrue(adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(index), timescale: 3)))
         }
         input.markAsFinished()

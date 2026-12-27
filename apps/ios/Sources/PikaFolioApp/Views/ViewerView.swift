@@ -71,7 +71,7 @@ public struct ViewerView: View {
 
             // Main Darkroom Photo Stage
             ZStack {
-                if showAB, let other = store.assets.first(where: { $0.id != asset.id }) {
+                if showAB, let other = store.sourceAssets.first(where: { $0.id != asset.id }) {
                     HStack(spacing: 2) {
                         PhotoArtPlaceholder(asset: asset)
                         PhotoArtPlaceholder(asset: other)
@@ -89,11 +89,11 @@ public struct ViewerView: View {
                             let v = size.width * CGFloat(i) / 3
                             grid.move(to: CGPoint(x: v, y: 0))
                             grid.addLine(to: CGPoint(x: v, y: size.height))
-                            grid.move(to: CGPoint(x: 0, y: v))
-                            grid.addLine(to: CGPoint(x: size.width, y: v))
+                            grid.move(to: CGPoint(x: 0, y: size.height * CGFloat(i) / 3))
+                            grid.addLine(to: CGPoint(x: size.width, y: size.height * CGFloat(i) / 3))
                         }
                         ctx.stroke(grid, with: .color(.white.opacity(0.7)), lineWidth: 0.5)
-                    }.aspectRatio(1, contentMode: .fit)
+                    }.aspectRatio(asset.croppedAspect, contentMode: .fit)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -154,7 +154,13 @@ public struct ViewerView: View {
                     circleTool("flag", active: asset.flag == .picked, tint: Color(hex: 0x6CD3A1)) { store.setFlag(.picked, for: asset.id) }
                     circleTool("xmark", active: asset.flag == .rejected, tint: Color(hex: 0xFF817A)) { store.setFlag(.rejected, for: asset.id) }
                     circleTool("rotate.right", active: asset.rotationDeg != 0, tint: accent) { store.rotateCW90(for: asset.id) }
-                    circleTool("crop", active: asset.crop != .full, tint: accent) { store.toggleCrop(for: asset.id) }
+                    Menu {
+                        CropChoices(store: store, photo: asset)
+                    } label: {
+                        Image(systemName: "crop").font(.system(size: 13)).frame(width: 31,height: 31)
+                            .foregroundStyle(asset.crop != .full ? accent : .white)
+                            .background(.white.opacity(0.1), in: Circle())
+                    }.accessibilityLabel("裁切 · " + asset.cropLabel)
                     circleTool("rectangle.split.2x1", active: showAB, tint: accent) { showAB.toggle() }
                     circleTool("info.circle", active: showExif, tint: accent) { showExif.toggle() }
                 }
@@ -163,8 +169,8 @@ public struct ViewerView: View {
 
             // Filmstrip
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(store.assets) { item in
+                LazyHStack(spacing: 8) {
+                    ForEach(store.sourceAssets) { item in
                         let active = item.id == asset.id
                         PhotoArtPlaceholder(asset: item)
                             .frame(width: 48, height: 38)
@@ -179,7 +185,7 @@ public struct ViewerView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
-            }
+            }.frame(height: 46)
         }
         .background(Color(hex: 0x101112).ignoresSafeArea())
     }

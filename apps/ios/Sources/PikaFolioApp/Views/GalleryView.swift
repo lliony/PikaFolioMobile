@@ -5,6 +5,7 @@ import PikaFolioCore
 public struct GalleryView: View {
     @Bindable var store: PikaStore
     @State private var title = ""
+    @State private var settings = false
     @State private var quick = false
     @State private var creating = false
     @State private var selection: [PhotosPickerItem] = []
@@ -18,23 +19,25 @@ public struct GalleryView: View {
 
     public var body: some View {
         let p = store.palette
+        let visible = store.filteredAssets
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
                 headerBar(p)
+                GalleryTools(store: store)
                 filterStrip(p)
 
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 12) {
-                        if let first = store.filteredAssets.first {
-                            dayHeader(day: first.dateDay, label: first.dateGroupLabel, count: store.filteredAssets.count, palette: p)
+                        if let first = visible.first {
+                            dayHeader(day: first.dateDay, label: first.dateGroupLabel, count: visible.count, palette: p)
                         } else { Text("暂无照片 · 可多选加入集合").foregroundStyle(p.textSub) }
 
-                        if let hero = store.filteredAssets.first {
+                        if let hero = visible.first {
                             photoCard(hero, height: 228, radius: PikaRadius.heroPhoto, palette: p)
                         }
 
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                            ForEach(Array(store.filteredAssets.dropFirst())) { item in
+                            ForEach(Array(visible.dropFirst())) { item in
                                 photoCard(item, height: 158, radius: PikaRadius.gridPhoto, palette: p)
                             }
                         }
@@ -54,6 +57,7 @@ public struct GalleryView: View {
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.78), value: store.isMultiSelect)
+        .sheet(isPresented: $settings) { SettingsView(store: store) }
         .sheet(isPresented: $quick) { QuickTransferView(store: store).presentationDetents([.medium,.large]) }
         .alert("新建集合", isPresented: $creating) {
             TextField("名称", text: $title)
@@ -77,6 +81,10 @@ public struct GalleryView: View {
                         }
                     } catch { store.issue = error.localizedDescription }
                 }
+                store.systemSource = false
+                store.selectedBatchIds.removeAll()
+                store.filterTags([])
+                store.keyword = ""
                 store.chooseCollection(nil)
                 store.activeFilter = .all
             }
@@ -89,7 +97,7 @@ public struct GalleryView: View {
                 Text("PikaFolio")
                     .font(.system(size: 19, weight: .semibold, design: .serif))
                     .foregroundStyle(p.text)
-                Text("随身影册 · \(store.assets.count) 帧")
+                Text("随身影册 · \(store.sourceAssets.count) 帧")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(p.textSub)
             }
@@ -99,16 +107,9 @@ public struct GalleryView: View {
             PhotosPicker(selection: $selection, maxSelectionCount: 20, matching: .images) {
                 Image(systemName: importing ? "hourglass" : "photo.badge.plus").foregroundStyle(p.accent)
             }.disabled(importing).accessibilityLabel("从系统照片导入")
-            Button {
-                store.themeMode = (store.themeMode == .light) ? .dark : .light
-            } label: {
-                PikaCeramicPill(palette: p) {
-                    Image(systemName: store.themeMode == .light ? "moon.stars" : "sun.max")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(p.accent)
-                }
-            }
-            .buttonStyle(PikaScaleButtonStyle())
+            Button { settings = true } label: {
+                Image(systemName: "gearshape").frame(width: 32,height: 36).foregroundStyle(p.accent)
+            }.accessibilityLabel("设置与关于")
 
             Button {
                 store.isMultiSelect.toggle()

@@ -37,7 +37,7 @@ import kotlin.math.max
 @Composable
 fun rememberPhoto(photo: Photo): State<Result<Bitmap>?> {
     val context = LocalContext.current
-    return key(photo.uri, photo.rotation, photo.square) {
+    return key(photo.uri, photo.rotation, photo.crop) {
         produceState<Result<Bitmap>?>(null) {
             value = try { Result.success(CoreBridge.bitmap(context, photo, 2560)) }
             catch (e: CancellationException) { throw e }
@@ -52,6 +52,8 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select:
     val c = Pika.current
     var compare by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(true) }
+    var cropping by remember { mutableStateOf(false) }
+    if (cropping) CropSheet(p,update) { cropping = false }
     val result by rememberPhoto(p)
     val bitmap = result?.getOrNull()
     val current = photos.indexOf(p)
@@ -66,7 +68,7 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select:
             }
             Capsule(if (p.queued) "✓ 待导出" else "加入导出", selected = p.queued) { update(p.copy(queued = !p.queued)) }
         }
-        key(p.uri, p.square, p.rotation, bitmap) {
+        key(p.uri, p.crop, p.rotation, bitmap) {
             var scale by remember { mutableFloatStateOf(1f) }
             var pan by remember { mutableStateOf(Offset.Zero) }
             var original by remember { mutableStateOf(false) }
@@ -99,11 +101,11 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select:
                         })
                     }
                     if (compare && !original) Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White))
-                    if (p.square && !original) Canvas(Modifier.aspectRatio(1f).fillMaxSize()) {
+                    if (p.crop != fullCrop() && !original && scale == 1f) Canvas(Modifier.aspectRatio(bitmap.width.toFloat()/bitmap.height).fillMaxSize()) {
                         for (n in 1..2) {
                             val v = size.width*n/3
                             drawLine(Color.White.copy(.7f), Offset(v,0f), Offset(v,size.height))
-                            drawLine(Color.White.copy(.7f), Offset(0f,v), Offset(size.width,v))
+                            drawLine(Color.White.copy(.7f), Offset(0f,size.height*n/3), Offset(size.width,size.height*n/3))
                         }
                     }
                 }
@@ -128,18 +130,18 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select:
             val icons = listOf(Icons.Outlined.Flag, Icons.Outlined.Close, Icons.AutoMirrored.Outlined.RotateRight,
                 Icons.Outlined.Crop, Icons.Outlined.Compare, Icons.Outlined.Info)
             icons.forEachIndexed { i, icon ->
-                val active = listOf(p.flag==1,p.flag == -1,p.rotation!=0,p.square,compare,info)[i]
+                val active = listOf(p.flag==1,p.flag == -1,p.rotation!=0,p.crop != fullCrop(),compare,info)[i]
                 val tint = when (i) { 0 -> c.keep; 1 -> c.reject; else -> c.accent }
                 IconButton({
                     when (i) {
                         0,1 -> update(p.copy(flag = if (active) 0 else if (i == 0) 1 else -1))
                         2 -> update(p.rotated())
-                        3 -> update(p.copy(square = !p.square))
+                        3 -> cropping = true
                         4 -> compare = !compare
                         else -> info = !info
                     }
                 }, Modifier.size(40.dp).background(c.surface,CircleShape).border(1.dp,if (active) tint else c.elevated,CircleShape)) {
-                    Icon(icon,listOf("留旗","弃旗","旋转","方形裁切","A|B 对比","EXIF")[i], Modifier.size(19.dp), if (active) tint else c.text)
+                    Icon(icon,listOf("留旗","弃旗","旋转","居中裁切","A|B 对比","EXIF")[i], Modifier.size(19.dp), if (active) tint else c.text)
                 }
             }
         }

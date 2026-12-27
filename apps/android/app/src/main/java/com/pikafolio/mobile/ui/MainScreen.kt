@@ -34,6 +34,20 @@ import uniffi.pika_core.Album
 
 class StudioState : ViewModel() {
     var catalog by mutableStateOf<CatalogHandle?>(null)
+    var tags by mutableStateOf(emptyList<Album>())
+    var tagIds by mutableStateOf(emptySet<Long>())
+    var tagged by mutableStateOf(emptySet<String>())
+    var keyword by mutableStateOf("")
+    var sort by mutableStateOf(uniffi.pika_core.OrderBy.DATE)
+    var descending by mutableStateOf(true)
+    var presets by mutableStateOf(emptyList<uniffi.pika_core.SavedPreset>())
+
+    fun refreshTags(db: CatalogHandle, ids: Set<Long> = tagIds) {
+        tags = db.tags(null)
+        tagIds = ids.intersect(tags.map { it.id }.toSet())
+        tagged = if (tagIds.isEmpty()) emptySet() else db.search(uniffi.pika_core.SearchFilter(
+            0u,null,null,"",null,"",tagIds.toList(),sort,descending)).map { it.id }.toSet()
+    }
     var albums by mutableStateOf(emptyList<Album>())
     var album by mutableStateOf<Long?>(null)
     var members by mutableStateOf(emptySet<String>())
@@ -90,6 +104,8 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
                 state.catalog = db
                 state.filter = db.preference("filter")?.toIntOrNull() ?: 0
                 state.albums = db.collections()
+                state.refreshTags(db)
+                state.presets = db.listPresets()
                 state.select(db.preference("album")?.toLongOrNull())
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { state.error = "目录不可用，编辑暂存于内存" }
@@ -146,7 +162,7 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
     BackHandler(studio) { studio = false }
     Box(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding()) {
         Box(Modifier.fillMaxSize().padding(bottom = 74.dp)) {
-            if (studio) ExportStudioScreen(queue, global, overrides, update) { studio = false }
+            if (studio) ExportStudioScreen(state,queue, global, overrides, update) { studio = false }
             else GalleryScreen(state, photos, dark, toggleTheme, device, message, {
                 viewing = null
                 device = !device

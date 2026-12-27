@@ -21,6 +21,7 @@ pub struct Filter {
     pub collection: Option<i64>,
     pub format: String,
     pub keyword: String,
+    pub tags: Vec<i64>,
 }
 fn db(err: impl std::fmt::Display) -> PikaError {
     PikaError::Catalog(err.to_string())
@@ -100,6 +101,8 @@ impl Catalog {
  AND (?4 IS NULL OR EXISTS (SELECT 1 FROM collection_items WHERE asset_id=assets.id AND collection_id=?4))
  AND (?5='' OR lower(substr(filename,-length(?5)-1))='.'||lower(?5)
  OR (lower(?5) IN ('jpg','jpeg') AND (lower(filename) LIKE '%.jpeg' OR lower(filename) LIKE '%.jpg')))
+ AND NOT EXISTS (SELECT 1 FROM json_each(?7) t WHERE NOT EXISTS
+ (SELECT 1 FROM asset_tags WHERE asset_id=assets.id AND tag_id=t.value))
  AND instr(lower(filename),lower(?6))>0 ORDER BY {sort} {order},id")).map_err(db)?;
         let mut rows = stmt
             .query(params![
@@ -108,7 +111,8 @@ impl Catalog {
                 f.queued,
                 f.collection,
                 f.format.trim().trim_start_matches('.'),
-                f.keyword.trim()
+                f.keyword.trim(),
+                serde_json::to_string(&f.tags).map_err(db)?
             ])
             .map_err(db)?;
         let mut out = Vec::new();
@@ -116,6 +120,72 @@ impl Catalog {
             out.push(decode(r)?)
         }
         Ok(out)
+    }
+    pub fn create_tag(&self, name: &str) -> Result<i64> {
+        if name.trim().is_empty() {
+            return Err(PikaError::Invalid("标签名称"));
+        }
+        self.0
+            .execute("INSERT INTO tags(name) VALUES(?)", [name.trim()])
+            .map_err(db)?;
+        Ok(self.0.last_insert_rowid())
+    }
+    pub fn tags(&self, asset: Option<AssetId>) -> Result<Vec<(i64, String)>> {
+        let mut stmt=self.0.prepare("SELECT id,name FROM tags WHERE ?1 IS NULL OR id IN (SELECT tag_id FROM asset_tags WHERE asset_id=?1) ORDER BY name").map_err(db)?;
+        let rows = stmt
+            .query_map([asset.map(|a| a.to_string())], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
+    }
+    pub fn delete_tag(&self, id: i64) -> Result<()> {
+        self.0
+            .execute("DELETE FROM tags WHERE id=?", [id])
+            .map_err(db)?;
+        Ok(())
+    }
+    pub fn tag_assets(&mut self, tag: i64, ids: &[AssetId], include: bool) -> Result<()> {
+        let tx = self.0.transaction().map_err(db)?;
+        let sql = if include {
+            "INSERT OR IGNORE INTO asset_tags(tag_id,asset_id) VALUES(?,?)"
+        } else {
+            "DELETE FROM asset_tags WHERE tag_id=? AND asset_id=?"
+        };
+        for id in ids {
+            tx.execute(sql, params![tag, id.to_string()]).map_err(db)?;
+        }
+        tx.commit().map_err(db)
+    }
+    pub fn save_preset(&self, name: &str, spec: &str) -> Result<i64> {
+        if name.trim().is_empty()
+            || !serde_json::from_str::<serde_json::Value>(spec).is_ok_and(|v| v.is_object())
+        {
+            return Err(PikaError::Invalid("预设名称或参数"));
+        }
+        self.0
+            .execute(
+                "INSERT INTO border_presets(name,spec) VALUES(?,?)",
+                params![name.trim(), spec],
+            )
+            .map_err(db)?;
+        Ok(self.0.last_insert_rowid())
+    }
+    pub fn list_presets(&self) -> Result<Vec<(i64, String, String)>> {
+        let mut stmt = self
+            .0
+            .prepare("SELECT id,name,spec FROM border_presets ORDER BY id DESC")
+            .map_err(db)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
+    }
+    pub fn delete_preset(&self, id: i64) -> Result<()> {
+        self.0
+            .execute("DELETE FROM border_presets WHERE id=?", [id])
+            .map_err(db)?;
+        Ok(())
     }
     pub fn create_collection(&self, name: &str) -> Result<i64> {
         if name.trim().is_empty() {
@@ -280,6 +350,66 @@ mod tests {
             )
             .is_err());
         assert_eq!(c.get(a.id).unwrap(), a);
+    }
+    #[test]
+    fn preset_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let c = Catalog::open(&path).unwrap();
+        let spec =
+            r#"{"kind":"film","width":0.2,"watermark":"山","caption":true,"style":{"grain":1}}"#;
+        assert!(c.save_preset("x", "[]").is_err());
+        assert!(c.save_preset(" ", "{}").is_err());
+        let id = c.save_preset("胶片", spec).unwrap();
+        drop(c);
+        let c = Catalog::open(path).unwrap();
+        assert_eq!(
+            c.list_presets().unwrap(),
+            vec![(id, "胶片".into(), spec.into())]
+        );
+        c.delete_preset(id).unwrap();
+        assert!(c.list_presets().unwrap().is_empty());
+    }
+    #[test]
+    fn tag_intersection_and_sort() {
+        let mut c = Catalog::open(":memory:").unwrap();
+        let a = c.upsert(&asset("z.JPG", 1)).unwrap();
+        let b = c.upsert(&asset("a.jpg", 2)).unwrap();
+        let x = c.create_tag("山").unwrap();
+        let y = c.create_tag("雪").unwrap();
+        let album = c.create_collection("冬").unwrap();
+        for id in [a, b] {
+            c.membership(album, id, true).unwrap();
+            c.set_flag(id, 1).unwrap();
+        }
+        c.set_rating(a, 5).unwrap();
+        c.set_rating(b, 4).unwrap();
+        c.tag_assets(x, &[a, b], true).unwrap();
+        assert!(c.tag_assets(y, &[a, asset("missing", 3).id], true).is_err());
+        assert_eq!(c.tags(Some(a)).unwrap().len(), 1);
+        c.tag_assets(y, &[a], true).unwrap();
+        let mut f = Filter {
+            tags: vec![x, y],
+            keyword: "jpg".into(),
+            flag: Some(1),
+            min_rating: 4,
+            collection: Some(album),
+            ..Default::default()
+        };
+        assert_eq!(c.list(&f).unwrap().len(), 1);
+        c.tag_assets(y, &[b], true).unwrap();
+        for (sort, first) in [(Sort::Name, b), (Sort::Rating, b), (Sort::TakenAt, a)] {
+            f.sort = sort;
+            for desc in [false, true] {
+                f.descending = desc;
+                assert_eq!(c.list(&f).unwrap()[usize::from(desc)].id, first);
+            }
+        }
+        c.tag_assets(y, &[b], false).unwrap();
+        assert_eq!(c.list(&f).unwrap()[0].id, a);
+        c.delete_tag(x).unwrap();
+        assert!(c.list(&f).unwrap().is_empty());
+        assert!(c.tags(Some(b)).unwrap().is_empty());
     }
     #[test]
     fn filters() {

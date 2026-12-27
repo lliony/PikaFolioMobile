@@ -46,8 +46,16 @@ struct QuickTransferView: View {
                         Button("发送图库所选 \(selected.count) 张原文件") {
                             run {
                                 for photo in selected {
-                                    guard let url = photo.fileURL else { throw StudioIssue.missing }
-                                    try await Task.detached { try session.sendPhoto(path: url.path, filename: url.lastPathComponent) }.value
+                                    try await Task.detached {
+                                        if let url = photo.fileURL {
+                                            try session.sendPhoto(path: url.path, filename: url.lastPathComponent)
+                                        } else {
+                                            let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+                                            defer { try? FileManager.default.removeItem(at: file) }
+                                            try photo.originalData().write(to: file)
+                                            try session.sendPhoto(path: file.path, filename: photo.filename)
+                                        }
+                                    }.value
                                 }
                                 message = "已发送 \(selected.count) 张"
                             }

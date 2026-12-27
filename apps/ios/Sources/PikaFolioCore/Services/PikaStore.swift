@@ -22,6 +22,14 @@ public enum ExportScope: String, Sendable {
 public final class PikaStore {
     public var themeMode: PikaThemeMode = .light
     public var assets: [PhotoAsset]
+    public var systemSource = false
+    public var sourceAssets: [PhotoAsset] { assets.filter { ($0.systemID != nil) == systemSource } }
+    public var keyword = ""
+    public var order: OrderBy = .date
+    public var descending = true
+    public var tags: [Album] = []
+    public var tagIDs = Set<Int64>()
+    public var presets: [SavedPreset] = []
     public var activeFilter: GalleryFilter = .all
     public var isMultiSelect: Bool = false
     public var selectedBatchIds: Set<String> = []
@@ -46,6 +54,7 @@ public final class PikaStore {
     public var collectionID: Int64?
     public var issue: String?
     private var membership: Set<String> = []
+    private var tagged: Set<String> = []
     private var keys: [String:String] = [:]
     private var catalog: CatalogHandle?
     public var layout: CollageKind? {
@@ -78,8 +87,8 @@ public final class PikaStore {
     private func register(_ asset: PhotoAsset) throws -> PhotoAsset {
         var photo = asset
         guard let db = catalog else { throw StudioIssue.missing }
-        let row = try db.upsert(sourceId: asset.localIdentifier.map { "file:" + $0 } ?? "sample:" + asset.id,
-                                filename: asset.filename, takenAt: Int64(asset.dateDay) ?? 0, initial: asset.nativeEdits)
+        let row = try db.upsert(sourceId: asset.systemID ?? asset.localIdentifier.map { "file:" + $0 } ?? "sample:" + asset.id,
+                                filename: asset.filename, takenAt: asset.takenAt ?? Int64(asset.dateDay) ?? 0, initial: asset.nativeEdits)
         keys[asset.id] = row.id
         photo.restore(row.edits)
         return photo
@@ -101,18 +110,93 @@ public final class PikaStore {
         } catch { issue = error.localizedDescription }
     }
     public func toggleCrop(for id: String) {
+        setCrop(assets.first { $0.id == id }?.crop == .full ? .square : .original, for: id)
+    }
+    public func setCrop(_ ratio: CropRatio, for id: String) {
         guard let i = assets.firstIndex(where: { $0.id == id }) else { return }
-        edit(i) { photo in
-            let rotated = photo.rotationDeg % 180 != 0
-            let w = Double(rotated ? photo.height : photo.width)
-            let h = Double(rotated ? photo.width : photo.height)
-            let x = min(w,h)/w, y = min(w,h)/h
-            photo.crop = photo.crop == .full ? .init(x: (1-x)/2, y: (1-y)/2, w: x, h: y) : .full
-        }
+        edit(i) { $0.crop = $0.centerCrop(ratio) }
+    }
+    public func filterTags(_ ids: Set<Int64>) {
+        do {
+            guard let db = catalog else { throw StudioIssue.missing }
+            let filter = SearchFilter(minRating: 0, flag: nil, queued: nil, format: "", collection: nil,
+                                      keyword: "", tags: Array(ids), order: .date, descending: true)
+            tagged = ids.isEmpty ? [] : Set(try db.search(filter: filter).map(\.id))
+            tagIDs = ids
+        } catch { issue = error.localizedDescription }
+    }
+    public func createTag(_ name: String) {
+        do {
+            guard let db = catalog else { throw StudioIssue.missing }
+            _ = try db.createTag(name: name)
+            tags = try db.tags(asset: nil)
+        } catch { issue = "无法新建标签，请检查名称是否重复" }
+    }
+    public func deleteTag(_ id: Int64) {
+        do {
+            guard let db = catalog else { throw StudioIssue.missing }
+            try db.deleteTag(id: id)
+            tags = try db.tags(asset: nil)
+            filterTags(tagIDs.subtracting([id]))
+        } catch { issue = error.localizedDescription }
+    }
+    public func tagBatch(_ tag: Int64, include: Bool) {
+        do {
+            guard let db = catalog else { throw StudioIssue.missing }
+            let ids = selectedBatchIds.compactMap { keys[$0] }
+            guard ids.count == selectedBatchIds.count else { throw StudioIssue.missing }
+            try db.tagAssets(tag: tag, ids: ids, include: include)
+            filterTags(tagIDs)
+            selectedBatchIds.removeAll()
+            isMultiSelect = false
+        } catch { issue = error.localizedDescription }
+    }
+    public func savePreset(_ name: String, for id: String) {
+        do {
+            guard let db = catalog else { throw StudioIssue.missing }
+            let data = try JSONEncoder().encode(borderSpec(for: id))
+            _ = try db.savePreset(name: name, spec: String(decoding: data, as: UTF8.self))
+            presets = try db.listPresets()
+        } catch { issue = error.localizedDescription }
+    }
+    public func applyPreset(_ item: SavedPreset, for id: String) {
+        do {
+            let spec = try JSONDecoder().decode(BorderSpec.self, from: Data(item.spec.utf8))
+            if exportScope == .global { singleOverrides.removeValue(forKey: id) }
+            updateBorderSpec(for: id) { $0 = spec }
+        } catch { issue = error.localizedDescription }
+    }
+    public func deletePreset(_ id: Int64) {
+        do {
+            guard let db = catalog else { throw StudioIssue.missing }
+            try db.deletePreset(id: id)
+            presets = try db.listPresets()
+        } catch { issue = error.localizedDescription }
+    }
+    @MainActor public func loadSystemPhotos() async {
+        guard let db = catalog else { return }
+        do {
+            let fetch = Task.detached { try SystemPhotoLibraryService.photos(db) }
+            let photos = try await withTaskCancellationHandler {
+                try await fetch.value
+            } onCancel: { fetch.cancel() }
+            try Task.checkCancellation()
+            guard systemSource else { return }
+            assets.removeAll { $0.systemID != nil }
+            for (photo,key) in photos { keys[photo.id] = key }
+            assets += photos.map { $0.0 }
+            selectedBatchIds.formIntersection(sourceAssets.map(\.id))
+        } catch is CancellationError { }
+        catch { issue = error.localizedDescription }
     }
     public func chooseCollection(_ id: Int64?) {
+        guard let id else {
+            membership.removeAll()
+            collectionID = nil
+            return
+        }
         do {
-            let filter = SearchFilter(minRating: 0, flag: nil, queued: nil, format: "", collection: id, keyword: "", order: .date, descending: true)
+            let filter = SearchFilter(minRating: 0, flag: nil, queued: nil, format: "", collection: id, keyword: "", tags: [], order: .date, descending: true)
             let rows = try catalog?.search(filter: filter) ?? []
             membership = Set(rows.map(\.id))
             collectionID = id
@@ -155,6 +239,8 @@ public final class PikaStore {
             }
             self.assets = try photos.map(register)
             collections = try db.collections()
+            tags = try db.tags(asset: nil)
+            presets = try db.listPresets()
             if let text = try db.preference(name: "frame") {
                 globalBorderSpec = try JSONDecoder().decode(BorderSpec.self, from: Data(text.utf8))
             }
@@ -167,11 +253,23 @@ public final class PikaStore {
     public var palette: PikaPalette { PikaPalette.forMode(themeMode) }
 
     public var queuedAssets: [PhotoAsset] {
-        assets.filter(\.queuedForExport)
+        sourceAssets.filter(\.queuedForExport)
     }
 
     public var filteredAssets: [PhotoAsset] {
-        let assets = self.assets.filter { collectionID == nil || membership.contains(keys[$0.id] ?? "") }
+        let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let assets = sourceAssets.filter { photo in
+            let key = keys[photo.id] ?? ""
+            return (collectionID == nil || membership.contains(key)) && (tagIDs.isEmpty || tagged.contains(key))
+                && (query.isEmpty || [photo.title,photo.filename,photo.exif.camera,photo.dateGroupLabel].contains { $0.localizedCaseInsensitiveContains(query) })
+        }.sorted { a,b in
+            let (lhs,rhs) = descending ? (b,a) : (a,b)
+            switch order {
+            case .date: return (lhs.takenAt ?? Int64(lhs.dateDay) ?? 0) < (rhs.takenAt ?? Int64(rhs.dateDay) ?? 0)
+            case .rating: return lhs.rating < rhs.rating
+            case .name: return lhs.filename.localizedStandardCompare(rhs.filename) == .orderedAscending
+            }
+        }
         switch activeFilter {
         case .all: return assets
         case .picked: return assets.filter { $0.flag == .picked }
@@ -292,6 +390,10 @@ extension PikaStore {
                               previewHexTop: 0x343434, previewHexBottom: 0x202020)
         }.value
         try addImported(photo)
+        systemSource = false
+        selectedBatchIds.removeAll()
+        filterTags([])
+        keyword = ""
         chooseCollection(nil)
         activeFilter = .all
     }

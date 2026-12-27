@@ -38,6 +38,7 @@ private val names = listOf("无边框","纯色","品牌","拍立得","胶片","�
 
 @Composable
 fun ExportStudioScreen(
+    state: StudioState,
     queue: List<Photo>, global: MutableState<Mat>, overrides: MutableMap<String,Mat>,
     update: (Photo) -> Unit, gallery: () -> Unit
 ) {
@@ -145,7 +146,9 @@ fun ExportStudioScreen(
                     importError?.let { Text(it,color = c.reject) }
                 }
                 Capsule("旋转") { update(photo.rotated()) }
-                Capsule(if (photo.square) "裁切 1:1" else "原图") { update(photo.copy(square = !photo.square)) }
+                var cropping by remember { mutableStateOf(false) }
+                Capsule("裁切 · " + photo.cropLabel()) { cropping = true }
+                if (cropping) CropSheet(photo,update) { cropping = false }
                 Capsule(if (local) "单图覆写" else "全局生效", selected = local) {
                     if (local) overrides.remove(photo.uri) else overrides[photo.uri] = mat
                 }
@@ -177,7 +180,9 @@ fun ExportStudioScreen(
                     1 -> {
                         Rail { Capsule("信息条", selected = mat.caption) { change(mat.copy(caption = !mat.caption)) } }
                         OutlinedTextField(mat.captionText,{ change(mat.copy(captionText = it.take(80))) },
-                            label = { Text("留空使用相机与拍摄参数") },enabled = mat.caption,maxLines = 2)
+                            label = { Text("主标题 / 机型") },enabled = mat.caption,singleLine = true)
+                        OutlinedTextField(mat.subtitle,{ change(mat.copy(subtitle = it.take(80))) },
+                            label = { Text("拍摄参数 / 地点日期") },enabled = mat.caption,singleLine = true)
                     }
                     2 -> {
                         Rail {
@@ -193,10 +198,13 @@ fun ExportStudioScreen(
                         OutlinedTextField(mat.watermark, { change(mat.copy(png = null,watermark = it.take(40))) },
                             label = { Text("英文或数字 · 自动反色") },singleLine = true)
                     }
-                    3 -> Rail {
-                        Capsule("极简白边") { change(Mat(FrameKind.SOLID,4f,false)) }
-                        Capsule("经典拍立得") { change(Mat(FrameKind.POLAROID,8f,false)) }
-                        Capsule("品牌留白") { change(Mat()) }
+                    3 -> Column {
+                        CustomPresets(state,mat,::change)
+                        Rail {
+                            Capsule("极简白边") { change(Mat(FrameKind.SOLID,4f,false)) }
+                            Capsule("经典拍立得") { change(Mat(FrameKind.POLAROID,8f,false)) }
+                            Capsule("品牌留白") { change(Mat()) }
+                        }
                     }
                 }
             }
@@ -314,7 +322,7 @@ private fun CardSample(i: Int, active: Boolean, choose: () -> Unit) {
 }
 
 @Composable
-private fun StudioSheet(dismiss: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
+fun StudioSheet(dismiss: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
     val c = Pika.current
     ModalBottomSheet(onDismissRequest = dismiss,shape = SheetShape,containerColor = c.surface,
         dragHandle = { Box(Modifier.padding(12.dp).size(38.dp,4.dp).background(c.elevated,Pill)) }) {
@@ -350,7 +358,14 @@ private fun OutputSheet(queue: List<Photo>, layout: CollageKind?, mat: (Photo) -
     StudioSheet({ if (!running) dismiss() }) {
         Text("输出设置",fontSize = 21.sp)
         if (done == 0 && !running) {
-            Rail { listOf(1080,2048,4096).forEach { Capsule("$it px",selected = edge==it) { edge=it } } }
+            Rail {
+                Capsule("小红书 · 2048px · P3") { edge = 2048; p3 = true; adobe = false }
+                Capsule("微信 · 2560px · sRGB") { edge = 2560; p3 = false; adobe = false }
+                if (layout == null) Capsule("原画归档 · 原尺寸 · P3", selected = edge == 0 && p3) {
+                    edge = 0; p3 = true; adobe = false
+                }
+            }
+            Rail { listOf(1080,2048,2560,4096).forEach { Capsule("$it px",selected = edge==it) { edge=it } } }
             Rail {
                 FileFormat.entries.filter { when(it) {
                     FileFormat.TIFF16 -> clean

@@ -33,7 +33,7 @@ struct NativePreview: View {
                 try await Task.sleep(for: .milliseconds(100))
                 let result = try await withTaskCancellationHandler {
                     try await Task.detached(priority: .userInitiated) {
-                        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+                        let dir = PreviewCache.directory.appending(path: UUID().uuidString)
                         defer { try? FileManager.default.removeItem(at: dir) }
                         var missing = false
                         let url = try job.render(into: dir, edge: 1080, png: true, token: token, preserveExif: false) { missing = true }
@@ -76,6 +76,15 @@ struct StudioOutput: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("输出设置 · \(jobs.count) 张作品").font(.headline)
             Group {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        Button("小红书 · 2048px · P3") { edge = 2048; p3 = true; adobe = false }
+                        Button("微信 · 2560px · sRGB") { edge = 2560; p3 = false; adobe = false }
+                        if jobs.first?.layout == nil {
+                            Button("原画归档 · 原尺寸 · P3") { edge = 0; p3 = true; adobe = false }
+                        }
+                    }.buttonStyle(.bordered).buttonBorderShape(.capsule).font(.caption)
+                }
                 Picker("格式", selection: $format) {
                     Text("JPG 92%").tag(FileFormat.jpg)
                     Text("PNG").tag(FileFormat.png)
@@ -95,8 +104,9 @@ struct StudioOutput: View {
                         if video == nil { pickVideo = true } else { video = nil }
                     }
                 }
-                Picker("长边", selection: $edge) {
-                    ForEach([UInt32(1080),2048,4096], id: \.self) { value in Text("\(value) px").tag(value) }
+                Picker("长边（像素）", selection: $edge) {
+                    if jobs.first?.layout == nil { Text("原尺寸").tag(UInt32(0)) }
+                    ForEach([UInt32(1080),2048,2560,4096], id: \.self) { value in Text(String(value)).tag(value) }
                 }
             }.pickerStyle(.segmented).disabled(active != nil || !completed.isEmpty)
             if jobs.first?.layout == nil && active == nil && completed.isEmpty {
@@ -129,6 +139,7 @@ struct StudioOutput: View {
                 }
             }
         }
+        .preferredColorScheme(palette.mode == .dark ? .dark : .light)
         .padding(20).tint(palette.accent).foregroundStyle(palette.text)
         .background(palette.surface.ignoresSafeArea()).interactiveDismissDisabled(active != nil)
         .onChange(of: format) { _, _ in adobe = false; video = nil }

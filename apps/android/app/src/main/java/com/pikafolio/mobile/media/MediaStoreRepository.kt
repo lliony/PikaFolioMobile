@@ -1,5 +1,6 @@
 package com.pikafolio.mobile.media
 
+import uniffi.pika_core.NormalizedRect
 import android.Manifest.permission.*
 import android.content.ContentUris
 import android.content.Context
@@ -17,7 +18,7 @@ data class Photo(
     val uri: String, val name: String, val day: LocalDate, val location: String = "",
     val camera: String = "", val exif: String = "", val logo: String = "",
     val type: String = "JPG", val rating: Int = 0, val flag: Int = 0, val queued: Boolean = false,
-    val rotation: Int = 0, val square: Boolean = false,
+    val rotation: Int = 0, val crop: NormalizedRect = fullCrop(), val takenAt: Long = day.toEpochDay() * 86400000L,
     val width: Int = 960, val height: Int = 720, val catalogId: String = ""
 )
 
@@ -47,7 +48,7 @@ class MediaStoreRepository(private val context: Context) {
                     val swap = it.getInt(7) % 180 != 0
                     add(Photo(ContentUris.withAppendedId(base, it.getLong(0)).toString(),
                         it.getString(1) ?: "照片", Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate(),
-                        width = it.getInt(if (swap) 6 else 5).coerceAtLeast(1),
+                        takenAt = millis, width = it.getInt(if (swap) 6 else 5).coerceAtLeast(1),
                         height = it.getInt(if (swap) 5 else 6).coerceAtLeast(1),
                         type = it.getString(4)?.substringAfter('/')?.uppercase() ?: "照片"))
                 }
@@ -56,9 +57,27 @@ class MediaStoreRepository(private val context: Context) {
     }
 }
 
-fun Photo.rotated() = copy(rotation = (rotation + 90) % 360)
+fun fullCrop() = NormalizedRect(0.0,0.0,1.0,1.0)
+fun Photo.rotated() = copy(rotation = (rotation + 90) % 360,
+    crop = NormalizedRect((1 - crop.y - crop.h).coerceAtLeast(0.0), crop.x, crop.h, crop.w))
 
-fun samples() = listOf("alpine", "kyoto", "arch", "coast", "extra1", "extra2").mapIndexed { i, id ->
+val cropRatios = linkedMapOf("原图" to 0.0, "1:1" to 1.0, "4:5" to 0.8,
+    "3:2" to 1.5, "16:9" to 16.0/9, "2.35:1" to 2.35)
+
+fun Photo.cropped(ratio: Double): Photo {
+    if (ratio == 0.0) return copy(crop = fullCrop())
+    val aspect = if (rotation % 180 == 0) width.toDouble()/height else height.toDouble()/width
+    val w = minOf(1.0, ratio/aspect)
+    val h = minOf(1.0, aspect/ratio)
+    return copy(crop = NormalizedRect((1-w)/2,(1-h)/2,w,h))
+}
+
+fun Photo.cropLabel() = cropRatios.entries.firstOrNull {
+    val target = cropped(it.value).crop
+    kotlin.math.abs(target.w-crop.w) < 1e-6 && kotlin.math.abs(target.h-crop.h) < 1e-6
+}?.key ?: "已裁切"
+
+fun samples() = listOf("alpine", "kyoto", "arch", "coast").mapIndexed { i, id ->
     val camera = i % 3
     Photo("file:///android_asset/photo-$id.jpg", "PF_00${31-i}.JPG",
         LocalDate.of(2026, 10, 18-i/3), if (i < 3) "山间漫游" else "沿海日记",
