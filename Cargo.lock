@@ -792,7 +792,7 @@ checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 
 [[package]]
 name = "pika-catalog"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "pika-domain",
  "rusqlite",
@@ -802,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "pika-domain"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "thiserror",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "pika-export"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "image",
  "moxcms",
@@ -823,7 +823,7 @@ dependencies = [
 
 [[package]]
 name = "pika-ffi"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "image",
  "pika-catalog",
@@ -840,7 +840,7 @@ dependencies = [
 
 [[package]]
 name = "pika-render"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ab_glyph",
  "core-graphics",

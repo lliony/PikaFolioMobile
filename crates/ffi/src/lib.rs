@@ -204,7 +204,7 @@ mod tests {
     use super::*;
     #[test]
     fn bridge() {
-        assert_eq!(pika_core_version(), "0.1.0");
+        assert_eq!(pika_core_version(), "1.0.0");
         let spec = FrameSpec {
             kind: FrameKind::Brand,
             width_percent: 10.,

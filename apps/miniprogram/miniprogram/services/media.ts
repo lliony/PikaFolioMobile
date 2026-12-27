@@ -41,8 +41,8 @@ export async function importPhoto(source: string | ArrayBuffer, name?: string) {
     (original && /\.(jpe?g|png|webp)$/i.test(original)
       ? original
       : 'IMG_' + p.id.slice(6, 13) + '.' + ext)
-  fs.writeFileSync(p.path, bytes)
   try {
+    fs.writeFileSync(p.path, bytes)
     const r = await wx.getImageInfo({ src: p.path })
     if (!r.width || !r.height || r.width * r.height > 50000000) throw Error('图片尺寸超限')
     p.width = r.width
@@ -52,9 +52,12 @@ export async function importPhoto(source: string | ArrayBuffer, name?: string) {
     if (date && Number.isFinite(Date.parse(date))) p.time = Date.parse(date)
     p.hash = await hash(p.path).catch(() => undefined)
     db.state.photos.unshift(p)
-    db.save()
+    if (!db.save()) {
+      db.state.photos.shift()
+      throw Error('图库保存失败')
+    }
   } catch (e) {
-    fs.unlinkSync(p.path)
+    discardImage(p.path)
     throw e
   }
 }

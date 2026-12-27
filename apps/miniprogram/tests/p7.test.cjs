@@ -297,3 +297,49 @@ test('超长文件名仍保留编号，无扩展名不追加点，存储失败�
   assert.equal(db.state.photos[1].name, 'photo-002')
   assert.match(messages.pop(), /空间不足/)
 })
+test('图库持久化失败时撤销导入并清理副本', async () => {
+  const before = db.state.photos.slice()
+  const paths = [...files.keys()]
+  const save = wx.setStorageSync
+  wx.setStorageSync = () => {
+    throw Error('full')
+  }
+  wx.getImageInfo = async () => ({ width: 960, height: 640 })
+  try {
+    await assert.rejects(media.importPhoto(jpeg), /图库保存失败/)
+    assert.deepEqual(db.state.photos, before)
+    assert.deepEqual([...files.keys()], paths)
+  } finally {
+    wx.setStorageSync = save
+  }
+})
+test('退出快传后迟到的配对响应不能恢复会话或写入凭据', async () => {
+  const p = open('quick')
+  p.onLoad()
+  p.data.pin = '654321'
+  const requests = []
+  let reply
+  wx.request = ({ url, success }) => {
+    requests.push(url)
+    if (url.endsWith('/pair')) reply = success
+    else success({ statusCode: 200, data: {} })
+  }
+  const pending = p.connect('192.168.1.2:9999')
+  p.onUnload()
+  reply({ statusCode: 200, data: { token: 'secret_token', code: 'ABCD' } })
+  await pending
+  await p.refresh()
+  assert.equal(requests.length, 1)
+  assert.doesNotMatch(JSON.stringify(snapshot), /secret_token|654321|192\.168\.1\.2/)
+})
+test('空队列不触发相册授权，大尺寸水印在读取文件前拒绝', async () => {
+  const p = open('export')
+  p.data.list = []
+  p.data.mode = 1
+  await p.run(tap('start'))
+  assert.match(messages.pop(), /选择照片/)
+  wx.chooseMedia = ({ success }) => success({ tempFiles: [{ tempFilePath: 'missing.png' }] })
+  wx.getImageInfo = async () => ({ type: 'png', width: 4001, height: 4000 })
+  await p.png()
+  assert.match(messages.pop(), /1600/)
+})

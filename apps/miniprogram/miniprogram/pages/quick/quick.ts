@@ -3,6 +3,7 @@ import { QuickTransfer, FileItem, batch } from '../../core/quickTransfer'
 import { http, importPhoto, read } from '../../services/media'
 import { output } from '../../services/canvas'
 import { Photo, defaults, full, Delivery } from '../../core/types'
+let session = 0
 let client: QuickTransfer | undefined
 const modes: Delivery[] = ['original', 'rendered', 'preview']
 Page({
@@ -24,6 +25,7 @@ Page({
     history: db.state.history,
   },
   onLoad() {
+    session++
     client = undefined
     this.setData({
       theme: theme(),
@@ -33,21 +35,24 @@ Page({
     })
   },
   onUnload() {
+    session++
     client = undefined
   },
   input(e: Input) {
     this.setData({ [e.currentTarget.dataset.k]: e.detail.value })
   },
   async scan() {
+    const active = session
     try {
       const r = await wx.scanCode({ scanType: ['qrCode'] })
+      if (active !== session) return
       const address = r.result.split('#')[0]
       new QuickTransfer(http, r.result)
       const modal = await wx.showModal({
         title: '确认配对设备',
         content: address + '\n请核对桌面端地址。',
       })
-      if (modal.confirm) {
+      if (modal.confirm && active === session) {
         this.setData({ address, pin: '' })
         await this.connect(r.result)
       }
@@ -59,6 +64,7 @@ Page({
     return this.connect(this.data.address)
   },
   async connect(address: string) {
+    const active = ++session
     client = undefined
     this.setData({
       busy: true,
@@ -70,23 +76,38 @@ Page({
       incoming: [],
     })
     try {
-      const peer = new QuickTransfer(http, address),
-        code = await peer.pair(this.data.pin)
+      // 离页或重新配对后，旧会话不得再发分块请求或消费迟到的响应。
+      const peer = new QuickTransfer(
+        {
+          async request(...args) {
+            if (session !== active) throw Error('配对已结束')
+            const result = await http.request(...args)
+            if (session !== active) throw Error('配对已结束')
+            return result
+          },
+        },
+        address,
+      )
+      const code = await peer.pair(this.data.pin)
+      if (session !== active) return
       client = peer
       this.setData({ code, pin: '', address: address.split('#')[0] })
       await this.refresh()
     } catch {
+      if (session !== active) return
       this.setData({ state: '配对失败，请检查地址、PIN 和网络' })
     } finally {
-      this.setData({ busy: false })
+      if (active === session) this.setData({ busy: false })
     }
   },
   async refresh() {
-    if (!client) return
+    const peer = client
+    if (!peer) return
     this.setData({ busy: true })
     try {
-      const { approved, upload, download } = await client.status()
-      const items = approved && download ? await client.files() : []
+      const { approved, upload, download } = await peer.status()
+      const items = approved && download ? await peer.files() : []
+      if (peer !== client) return
       this.setData({
         state: approved ? '已连接' : '请在桌面端批准，再刷新',
         upload: approved && upload,
@@ -95,9 +116,10 @@ Page({
         incoming: items.map((f) => f.id),
       })
     } catch {
+      if (peer !== client) return
       this.setData({ state: '刷新失败，请检查连接与桌面授权', upload: false, download: false })
     } finally {
-      this.setData({ busy: false })
+      if (peer === client) this.setData({ busy: false })
     }
   },
   select(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
@@ -144,6 +166,7 @@ Page({
           } else await importPhoto(await peer.download(item), item.name)
         },
         (item, ok) => {
+          if (peer !== client) return
           if (!ok) failed.push(item.id)
           db.record((send ? '发送' : '接收') + ' · ' + item.name + ' · ' + (ok ? '完成' : '失败'))
           this.setData({
@@ -152,12 +175,15 @@ Page({
           })
         },
       )
+      if (peer !== client) return
       this.setData({
         [send ? 'outgoing' : 'incoming']: failed,
-        state: failed.length ? failed.length + ' 项失败，已保留供重试' : '传输完成 · ' + done + ' 张',
+        state: failed.length
+          ? failed.length + ' 项失败，已保留供重试'
+          : '传输完成 · ' + done + ' 张',
       })
     } finally {
-      this.setData({ busy: false })
+      if (peer === client) this.setData({ busy: false })
     }
   },
   back() {

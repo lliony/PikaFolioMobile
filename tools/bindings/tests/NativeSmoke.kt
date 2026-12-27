@@ -3,6 +3,7 @@ import java.io.File
 import javax.imageio.ImageIO
 
 fun main(args: Array<String>) {
+    check(pikaCoreVersion() == "1.0.0")
     val dir = File(args.single()).apply { mkdirs() }
     val token = ExportToken()
     val edit = AssetEdits(90u,NormalizedRect(.125,.125,.75,.75),4u,1,true,false)

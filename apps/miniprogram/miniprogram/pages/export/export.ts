@@ -340,9 +340,12 @@ Page({
     try {
       const [path] = await choose(1)
       if (!path) return
+      const info = await wx.getImageInfo({ src: path })
+      if (info.type !== 'png') return toast('请选择透明 PNG')
+      if (info.width * info.height > 16000000) return toast('PNG 请限制在 1600 万像素内')
       const bytes = read(path)
-      if (new Uint8Array(bytes)[0] !== 137 || (await wx.getImageInfo({ src: path })).type !== 'png')
-        return toast('请选择透明 PNG')
+      if (bytes.byteLength > 10 * 1024 * 1024) return toast('PNG 请限制在 10 MiB 内')
+      if (new Uint8Array(bytes)[0] !== 137) return toast('请选择透明 PNG')
       const png = local('mark-' + Date.now() + '.png')
       fs.writeFileSync(png, bytes)
       this.edit({ png })
@@ -399,6 +402,7 @@ Page({
     if (this.data.running) return
     const { format, template, mode, list, quality, limit } = this.data,
       k = ds(e).k
+    if (!list.length) return toast('请先选择照片')
     if (k === 'start') {
       const scenes: Scene[] = mode
         ? [this.scene()]

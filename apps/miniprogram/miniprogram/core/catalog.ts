@@ -1,6 +1,6 @@
 import { Layer } from './collage'
 import { filename } from './naming'
-import { Photo, Style, Layout, defaults } from './types'
+import { Photo, Style, Layout, layouts, defaults } from './types'
 export interface StorageAdapter {
   load(): State | undefined
   save(state: State): void | boolean
@@ -58,8 +58,37 @@ export class Catalog {
     return this.save()
   }
   studio(queue: Photo[]) {
-    const draft = this.state.draft
-    const { slots = [], current = '', ...options } = draft || {}
+    const d = this.state.draft
+    const draft =
+      d &&
+      Array.isArray(d.slots) &&
+      d.slots.every(
+        (slot) =>
+          typeof slot?.id === 'string' &&
+          (!slot.placement ||
+            (slot.placement.crop?.w > 0 &&
+              slot.placement.crop?.h > 0 &&
+              Number.isInteger(slot.placement.turn))),
+      ) &&
+      typeof d.horizontal === 'boolean' &&
+      [0, 1, 2, 3].includes(d.stage) &&
+      [0, 1].includes(d.mode) &&
+      Object.prototype.hasOwnProperty.call(layouts, d.kind) &&
+      ['jpg', 'png'].includes(d.format) &&
+      [1280, 2048, 4096].includes(d.limit) &&
+      Number.isFinite(d.quality) &&
+      d.quality >= 40 &&
+      d.quality <= 100 &&
+      typeof d.template === 'string' &&
+      typeof d.keepExif === 'boolean'
+        ? d
+        : undefined
+    const { slots = [], current = '' } = draft || {}
+    const options = { ...studioDefaults }
+    if (draft) {
+      for (const key of Object.keys(studioDefaults) as (keyof typeof studioDefaults)[])
+        Object.assign(options, { [key]: draft[key] })
+    }
     const remaining = new Map(queue.map((p) => [p.id, p]))
     const list: Photo[] = [],
       layers: Partial<Layer>[] = []
@@ -77,7 +106,6 @@ export class Catalog {
       layers.push({})
     }
     return {
-      ...studioDefaults,
       ...options,
       list,
       layers,

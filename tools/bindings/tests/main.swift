@@ -1,4 +1,5 @@
 import Foundation
+precondition(pikaCoreVersion() == "1.0.0")
 let dir = URL(fileURLWithPath: CommandLine.arguments[1])
 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 let token = ExportToken()

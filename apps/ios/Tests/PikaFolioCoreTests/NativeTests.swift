@@ -89,6 +89,19 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: original), Data([1,2,3]))
     }
 
+    func testIncompleteDraftKeepsLibraryAndCanBeReset() throws {
+        XCTAssertEqual(pikaCoreVersion(), "1.0.0")
+        let path = try temp().appending(path: "draft.sqlite").path
+        let first = PikaStore(catalogPath: path)
+        try XCTUnwrap(first.catalog).saveStudioDraft(draft: "{}")
+        let restored = PikaStore(catalogPath: path)
+        XCTAssertNotNil(restored.issue)
+        XCTAssertEqual(restored.assets.map(\.id), first.assets.map(\.id))
+        XCTAssertEqual(restored.output, StudioOutputSettings())
+        restored.resetDraft()
+        XCTAssertNil(PikaStore(catalogPath: path).issue)
+    }
+
     @MainActor func testStudioDraftReopenAndReset() async throws {
         let path = try temp().appending(path: "draft.sqlite").path
         let store = PikaStore(catalogPath: path)

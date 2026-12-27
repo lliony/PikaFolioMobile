@@ -1,4 +1,4 @@
-import { Scene, Pen, plan, render } from '../core/canvasRenderer'
+import { Bitmap, Scene, Pen, plan, render } from '../core/canvasRenderer'
 import { brandData } from '../core/brands'
 import { dhash } from '../core/burst'
 export type Canvas = WechatMiniprogram.Canvas
@@ -39,7 +39,22 @@ export function previewSize(ratio: number) {
 }
 export async function draw(c: Canvas, s: Scene, limit: number, current = () => true) {
   const logo = brandData(s.style.brand || s.photos[0].meta.make || '')
-  const images = await Promise.all(s.photos.map((p) => load(c, p.path)))
+  const images: Bitmap[] = []
+  // 拼图仅保留缩小后的位图，避免并发解码整组原片。单图保留原始裁切精度。
+  const budget = Math.min(24000000, 2 * limit * limit) / s.photos.length
+  for (const photo of s.photos) {
+    if (!current()) return
+    const image = await load(c, photo.path)
+    if (!current()) return
+    const scale = Math.sqrt(budget / (image.width * image.height))
+    if (s.photos.length > 1 && scale < 1) {
+      const width = Math.max(1, Math.floor(image.width * scale))
+      const height = Math.max(1, Math.floor(image.height * scale))
+      const tile = wx.createOffscreenCanvas({ type: '2d', width, height })
+      tile.getContext('2d').drawImage(image, 0, 0, width, height)
+      images.push(tile)
+    } else images.push(image)
+  }
   const brand = logo ? await load(c, logo.image) : undefined,
     mark = s.style.png ? await load(c, s.style.png) : undefined
   if (!current()) return
