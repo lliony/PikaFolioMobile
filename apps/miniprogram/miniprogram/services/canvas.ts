@@ -38,7 +38,10 @@ export async function draw(c: Canvas, s: Scene, limit: number, current = () => t
     scale = limit / Math.max(1000, h)
   c.width = Math.max(1, Math.round(1000 * scale))
   c.height = Math.max(1, Math.round(h * scale))
-  render(c.getContext('2d') as unknown as Pen, s, images, scale, brand, mark)
+  const repaint = (layers: Scene['layers']) =>
+    render(c.getContext('2d') as unknown as Pen, { ...s, layers }, images, scale, brand, mark)
+  repaint(s.layers)
+  return repaint
 }
 export async function output(s: Scene, limit: number, fileType: 'jpg' | 'png', quality = 0.92) {
   const canvas = await node('output')

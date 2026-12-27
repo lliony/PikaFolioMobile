@@ -3,18 +3,19 @@
   padding: 0 20rpx env(safe-area-inset-bottom);
 }
 .area,
-movable-view {
+.gesture {
   width: 100vw;
   height: 50vh;
 }
 .area {
+  overflow: hidden;
   margin: 16rpx -20rpx;
 }
 .wide,
-.wide movable-view {
+.wide .gesture {
   height: 86vh;
 }
-movable-view {
+.gesture {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -86,4 +87,13 @@ movable-view {
 }
 .between {
   gap: 6rpx;
+}
+.viewer button:not([size]) {
+  padding: 0 18rpx;
+}
+.viewer .thumb {
+  flex-shrink: 0;
+}
+.panel .mono {
+  overflow-wrap: anywhere;
 }

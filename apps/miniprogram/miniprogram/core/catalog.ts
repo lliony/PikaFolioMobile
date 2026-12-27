@@ -1,9 +1,28 @@
-import { Photo, Style, defaults } from './types'
+import { Layer } from './collage'
+import { filename } from './naming'
+import { Photo, Style, Layout, defaults } from './types'
 export interface StorageAdapter {
   load(): State | undefined
-  save(state: State): void
+  save(state: State): void | boolean
+}
+export const studioDefaults = {
+  mode: 0,
+  kind: 'auto' as Layout,
+  horizontal: false,
+  stage: 0,
+  format: 'jpg' as 'jpg' | 'png',
+  limit: 2048,
+  quality: 92,
+  template: '{name}-{border}-{index}',
+  keepExif: false,
+}
+export type Placement = Pick<Photo, 'turn' | 'crop' | 'ratio'>
+export type Draft = typeof studioDefaults & {
+  current: string
+  slots: { id: string; layer: Partial<Layer>; placement?: Placement }[]
 }
 export interface State {
+  draft?: Draft
   photos: Photo[]
   dark: boolean
   style: Style
@@ -24,14 +43,60 @@ export class Catalog {
     }
   }
   save() {
-    this.adapter.save(this.state)
+    return this.adapter.save(this.state) !== false
   }
   update(ids: string[], patch: Partial<Photo>) {
     for (const p of this.state.photos) if (ids.includes(p.id)) Object.assign(p, patch)
     this.save()
   }
+  rename(ordered: Photo[], template: string) {
+    ordered.forEach((p, index) => {
+      const dot = p.name.lastIndexOf('.')
+      const ext = dot > 0 ? p.name.slice(dot + 1) : ''
+      p.name = filename(template, p, (p.override || this.state.style).frame, index, ext)
+    })
+    return this.save()
+  }
+  studio(queue: Photo[]) {
+    const draft = this.state.draft
+    const { slots = [], current = '', ...options } = draft || {}
+    const remaining = new Map(queue.map((p) => [p.id, p]))
+    const list: Photo[] = [],
+      layers: Partial<Layer>[] = []
+    const placements: Record<string, Placement> = {}
+    for (const slot of slots) {
+      const photo = remaining.get(slot.id)
+      if (!photo) continue
+      remaining.delete(slot.id)
+      if (slot.placement) placements[slot.id] = slot.placement
+      list.push(photo)
+      layers.push({ ...slot.layer })
+    }
+    for (const photo of remaining.values()) {
+      list.push(photo)
+      layers.push({})
+    }
+    return {
+      ...studioDefaults,
+      ...options,
+      list,
+      layers,
+      placements,
+      index: Math.max(
+        0,
+        list.findIndex((p) => p.id === current),
+      ),
+    }
+  }
+  resetDraft() {
+    delete this.state.draft
+    this.state.style = { ...defaults }
+    for (const photo of this.state.photos) delete photo.override
+    return this.save()
+  }
   tag(ids: string[], tag: string) {
-    for (const p of this.state.photos) if (ids.includes(p.id) && !p.tags.includes(tag)) p.tags.push(tag)
+    for (const p of this.state.photos)
+      if (ids.includes(p.id) && !p.tags.includes(tag)) p.tags.push(tag)
     this.save()
   }
   collect(name: string, ids: string[]) {

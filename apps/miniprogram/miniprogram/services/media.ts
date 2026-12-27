@@ -1,3 +1,5 @@
+import { writeExif } from '../core/exifWriter'
+import { Meta } from '../core/types'
 import { exif } from '../core/exif'
 import { db, basePhoto, toast } from './store'
 import { hash } from './canvas'
@@ -69,7 +71,8 @@ export async function importAlbum() {
       }
     }
     wx.hideLoading()
-    if (paths.length) toast(bad ? bad + ' 张失败，请检查格式与空间' : '已导入 ' + paths.length + ' 张')
+    if (paths.length)
+      toast(bad ? bad + ' 张失败，请检查格式与空间' : '已导入 ' + paths.length + ' 张')
   } catch {
     wx.hideLoading()
     toast('请检查相册访问权限')
@@ -92,22 +95,76 @@ export async function permission() {
   if (!r.confirm) return false
   return !!(await wx.openSetting({})).authSetting['scope.writePhotosAlbum']
 }
-export async function save(path: string, name: string) {
+function exportPath(name: string) {
   const dir = local('exports')
   try {
     fs.accessSync(dir)
   } catch {
     fs.mkdirSync(dir)
   }
-  const filePath = dir + '/' + name
+  return dir + '/' + name
+}
+
+// 单独写入临时副本，写入中断时仍可保存 Canvas 原始输出。
+export function prepareImage(path: string, name: string, meta?: Meta) {
+  const filePath = exportPath(name)
+  if (meta && /\.jpg$/i.test(name)) {
+    try {
+      const source = read(path)
+      const encoded = writeExif(source, meta)
+      if (encoded !== source) {
+        fs.writeFileSync(filePath, encoded)
+        return filePath
+      }
+    } catch {}
+    discardImage(filePath)
+    return path
+  }
   fs.copyFileSync(path, filePath)
+  return filePath
+}
+export function discardImage(path: string) {
+  try {
+    fs.unlinkSync(path)
+  } catch {}
+}
+export async function save(path: string, name: string, meta?: Meta) {
+  let filePath = path
+  try {
+    filePath = prepareImage(path, name, meta)
+  } catch {}
   try {
     await wx.saveImageToPhotosAlbum({ filePath })
   } finally {
-    try {
-      fs.unlinkSync(filePath)
-    } catch {}
+    if (filePath !== path) discardImage(filePath)
   }
+}
+export function shareImage(path: string) {
+  return new Promise<boolean>((resolve) => {
+    const fail = (e: { errMsg?: string }) => {
+      if (!/cancel/i.test(e.errMsg || '')) toast('分享失败，请重试')
+      resolve(false)
+    }
+    try {
+      if (
+        typeof wx.showShareImageMenu === 'function' &&
+        (!wx.canIUse || wx.canIUse('showShareImageMenu'))
+      ) {
+        wx.showShareImageMenu({ path, success: () => resolve(true), fail })
+      } else {
+        wx.previewImage({
+          urls: [path],
+          success: () => {
+            toast('长按图片转发')
+            resolve(true)
+          },
+          fail,
+        })
+      }
+    } catch {
+      fail({})
+    }
+  })
 }
 export const http: HttpAdapter = {
   request: (url, method, token, data, binary) =>
@@ -123,7 +180,9 @@ export const http: HttpAdapter = {
         responseType: binary ? 'arraybuffer' : 'text',
         timeout: 60000,
         success: (r) =>
-          r.statusCode >= 200 && r.statusCode < 300 ? resolve(r.data) : reject(Error('桌面端拒绝请求')),
+          r.statusCode >= 200 && r.statusCode < 300
+            ? resolve(r.data)
+            : reject(Error('桌面端拒绝请求')),
         fail: () => reject(Error('无法连接桌面端')),
       })
     }),

@@ -76,3 +76,16 @@
 .light .badge .tick {
   filter: invert(1);
 }
+.dock {
+  gap: 0;
+  white-space: nowrap;
+}
+.dock view {
+  padding: 0 10rpx;
+}
+.dock text {
+  max-width: 80rpx;
+}
+.dock view:active {
+  transform: scale(0.93);
+}

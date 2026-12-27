@@ -6,7 +6,7 @@
         <view wx:for="{{['单图装裱','拼图']}}" wx:key="*this" class="pill {{mode===index?'selected':''}}" data-k="mode" data-i="{{index}}" bindtap="pick">{{item}}</view>
       </view>
       <view class="row">
-        <view wx:for="{{stages}}" wx:key="index" class="dot {{stage===index?'chosen':''}}" style="background:{{item||'var(--stage)'}}" data-k="stage" data-i="{{index}}" bindtap="pick"/>
+        <view wx:for="{{stages}}" wx:key="index" class="dot {{stage===index?'chosen':''}}" style="background:{{item||'var(--stage)'}}" aria-role="button" aria-label="舞台背景 · {{['默认','白色','灰色','黑色'][index]}}" data-k="stage" data-i="{{index}}" bindtap="pick"/>
       </view>
       <button class="primary sheen" bindtap="show">导出 {{mode?1:list.length}}</button>
     </view>
@@ -14,12 +14,12 @@
       <view class="between queue">
         <scroll-view scroll-x class="grow">
           <view class="row">
-            <image wx:for="{{list}}" wx:for-index="slot" wx:key="id" src="{{item.path}}" mode="aspectFill" class="thumb {{slot===index?'focus':''}}" data-k="index" data-i="{{slot}}" bindtap="pick"/>
+            <image wx:for="{{list}}" wx:for-index="slot" wx:key="id" src="{{item.path}}" mode="aspectFill" class="thumb {{slot===index?'focus':''}}" aria-role="button" aria-label="选择 {{item.name}}" data-k="index" data-i="{{slot}}" bindtap="pick"/>
           </view>
         </scroll-view>
         <view class="pill">{{frameName}}</view>
       </view>
-      <canvas type="2d" id="preview" style="width:{{width}}px;height:{{height}}px" class="art"/>
+      <canvas type="2d" id="preview" style="width:{{width}}px;height:{{height}}px" class="art" bindtouchstart="dragStart" catchtouchmove="dragMove" bindtouchend="dragEnd" bindtouchcancel="dragEnd"/>
       <view wx:if="{{error}}" class="pill error" bindtap="preview">{{error}}</view>
     </view>
     <scroll-view wx:if="{{mode}}" scroll-x class="rail">
@@ -29,16 +29,18 @@
     </scroll-view>
     <scroll-view scroll-x class="rail">
       <view class="row">
-        <view class="pill" data-k="rotate" bindtap="transform">
+        <view class="pill" aria-role="button" aria-label="旋转照片" data-k="rotate" bindtap="transform">
           <image class="icon" src="/icons/rotate.svg"/>
           旋转
         </view>
-        <picker range="{{crops}}" value="{{list[index].ratio}}" bindchange="transform">
-          <view class="pill">裁切 · {{crops[list[index].ratio]}}</view>
+        <picker range="{{crops}}" value="{{(mode && placements[list[index].id] ? placements[list[index].id].ratio : list[index].ratio)}}" bindchange="transform">
+          <view class="pill">裁切 · {{crops[(mode && placements[list[index].id] ? placements[list[index].id].ratio : list[index].ratio)]}}</view>
         </picker>
         <view class="pill" wx:if="{{!mode}}" bindtap="scope">{{override?'单图覆写 · 恢复全局':'全局生效 · 单图覆写'}}</view>
         <block wx:else>
           <view class="pill" bindtap="move">{{moving>=0?'点另一张交换':'交换格子'}}</view>
+          <view class="pill" wx:if="{{kind==='freeform'}}" bindtap="resetLayer">重置当前图层</view>
+          <view class="pill" bindtap="resetCollage">重置拼图</view>
           <view class="pill" wx:if="{{kind==='strip'||kind==='backdrop-strip'}}" data-k="horizontal" data-i="{{!horizontal}}" bindtap="pick">{{horizontal?'横向':'纵向'}}</view>
           <block wx:if="{{kind==='freeform'}}">
             <view class="pill" wx:for="{{['置顶','转层','左','右','上','下','放大','缩小']}}" wx:key="*this" data-k="{{['z','angle','x','x','y','y','size','size'][index]}}" data-v="{{[0,0,-40,40,-40,40,1.1,0.9][index]}}" bindtap="layer">{{item}}</view>
@@ -46,6 +48,13 @@
         </block>
       </view>
     </scroll-view>
+    <view wx:if="{{mode && kind==='freeform'}}" class="pill axes">
+      <block wx:for="{{['x','y']}}" wx:key="*this">
+        {{index?'纵':'横'}}
+        <slider class="grow" aria-label="{{index?'纵向位置':'横向位置'}}" min="0" max="900" value="{{index?y:x}}" data-k="{{item}}" bindchanging="slide" bindchange="slide" activeColor="{{theme==='dark'?'#DDBD8B':'#915108'}}" block-size="16"/>
+        <text class="mono">{{index?y:x}}</text>
+      </block>
+    </view>
     <view class="between tabs">
       <view wx:for="{{['边框','信息条','水印','模板']}}" wx:key="*this" class="{{index===tab?'under':''}}" data-k="tab" data-i="{{index}}" bindtap="pick">{{item}}</view>
     </view>
@@ -70,12 +79,12 @@
       </view>
       <view class="row section">
         卡纸
-        <view wx:for="{{papers}}" wx:key="*this" class="dot {{item===t.paper?'chosen':''}}" style="background:{{item}}" data-k="paper" data-v="{{item}}" bindtap="setting"/>
+        <view wx:for="{{papers}}" wx:key="*this" class="dot {{item===t.paper?'chosen':''}}" style="background:{{item}}" aria-role="button" aria-label="卡纸 · {{['白色','墨黑','米色','藏青'][index]}}" data-k="paper" data-v="{{item}}" bindtap="setting"/>
         <block wx:if="{{t.frame==='film-scan'}}">
           <view class="pill {{t.scan===item?'active':''}}" wx:for="{{['135','120']}}" wx:key="*this" data-k="scan" data-v="{{item}}" bindtap="setting">{{item}}</view>
         </block>
-        <input wx:if="{{t.frame==='fuji-recipe'}}" class="grow" value="{{t.recipe}}" data-k="recipe" bindblur="field"/>
-        <input wx:if="{{t.frame==='camera-flip'}}" class="grow" value="{{t.device}}" data-k="device" bindblur="field"/>
+        <input wx:if="{{t.frame==='fuji-recipe'}}" class="grow" value="{{t.recipe}}" data-k="recipe" bindinput="field"/>
+        <input wx:if="{{t.frame==='camera-flip'}}" class="grow" value="{{t.device}}" data-k="device" bindinput="field"/>
         <slider wx:if="{{t.frame==='journey'}}" class="grow" min="1" max="3" step="0.1" value="{{t.zoom}}" data-k="zoom" bindchange="field"/>
       </view>
     </block>
@@ -85,15 +94,15 @@
         <view class="pill {{t.caption===-1?'active':''}}" data-k="caption" data-v="{{-1}}" bindtap="setting">关闭</view>
       </view>
       <picker range="{{brands}}" data-k="brand" bindchange="field" class="section">相机标识 · {{t.brand||'自动识别'}} ﹀</picker>
-      <input placeholder="主标题 · 默认读取机型" data-k="title" value="{{t.title}}" bindblur="field"/>
-      <input class="section" placeholder="副标题 · 默认读取拍摄参数" data-k="detail" value="{{t.detail}}" bindblur="field"/>
+      <input placeholder="主标题 · 默认读取机型" data-k="title" value="{{t.title}}" bindinput="field"/>
+      <input class="section" placeholder="副标题 · 默认读取拍摄参数" data-k="detail" value="{{t.detail}}" bindinput="field"/>
     </view>
     <view class="panel" wx:elif="{{tab===2}}">
       <view class="row wrap">
         <view class="pill {{t.mark===index?'active':''}}" wx:for="{{marks}}" wx:key="*this" data-k="mark" data-v="{{index}}" bindtap="setting">{{item}}</view>
         <view class="pill" data-k="mark" data-v="{{-1}}" bindtap="setting">关闭文字</view>
       </view>
-      <input class="section" value="{{t.water}}" bindblur="field" data-k="water"/>
+      <input class="section" value="{{t.water}}" bindinput="field" data-k="water"/>
       <view class="row">
         <picker range="{{positions}}" value="{{t.position}}" bindchange="field" data-k="position">位置 · {{positions[t.position]}} ﹀</picker>
         <button bindtap="png">自定义 PNG</button>
@@ -106,6 +115,7 @@
       </view>
     </view>
     <view wx:else class="panel row wrap">
+      <button bindtap="resetDraft">重置草稿</button>
       <button class="primary" bindtap="preset">保存当前模板</button>
       <button wx:for="{{presets}}" wx:key="index" data-i="{{index}}" bindtap="apply">{{item}}</button>
     </view>
@@ -141,15 +151,23 @@
             <slider class="grow" min="40" max="100" value="{{quality}}" data-k="quality" bindchange="field"/>
             {{quality}}
           </view>
+          <view wx:if="{{format==='jpg'}}" class="between section">
+            <view class="grow">保留 EXIF<view class="note">{{mode?'取首张照片的器材与拍摄时间':'写入器材与拍摄时间'}}，不含定位</view></view>
+            <button aria-label="保留 EXIF" aria-pressed="{{keepExif}}" class="{{keepExif?'selected':''}}" data-k="keepExif" data-i="{{!keepExif}}" bindtap="pick">{{keepExif?'已开启':'已关闭'}}</button>
+          </view>
           <input value="{{template}}" data-k="template" bindinput="field"/>
-          <view class="note section">命名字段 · name / date / camera / border / index，字段用花括号包裹。微信相册可能重命名。Canvas 默认色域，无法保证 Display P3，不写回 EXIF。</view>
+          <view class="note section">命名字段 · name / date / camera / border / index，字段用花括号包裹。微信相册可能重命名。Canvas 默认色域，无法保证 Display P3。</view>
           <button class="primary" bindtap="run" data-k="start">保存 {{total}} 项到相册</button>
         </block>
         <block wx:else>
           <view class="section">已保存 {{done}} / {{total}} · 失败 {{failed.length}}</view>
-          <progress percent="{{done*100/total}}" active activeColor="#915108"/>
+          <progress percent="{{done*100/total}}" active activeColor="{{theme==='dark'?'#DDBD8B':'#915108'}}"/>
           <button wx:if="{{running}}" disabled="{{paused}}" bindtap="pause">{{paused?'正在停止':'停止'}}</button>
           <button wx:elif="{{paused}}" bindtap="run" data-k="continue">继续</button>
+          <view class="row section" wx:for="{{saved}}" wx:key="*this">
+            <text class="grow cut">{{results[item]}}</text>
+            <button disabled="{{running}}" aria-label="分享 {{results[item]}}" bindtap="share" data-i="{{item}}">分享</button>
+          </view>
           <view class="row section" wx:for="{{failed}}" wx:key="*this">
             <text class="grow cut">{{results[item]}}</text>
             <button disabled="{{running}}" bindtap="run" data-i="{{item}}" data-k="retry">重试</button>
