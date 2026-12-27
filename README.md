@@ -101,8 +101,13 @@ Release 启用 R8 和资源压缩。构建前由安全环境注入 `PIKA_KEYSTOR
 
 设备权限、相机和跨设备快传仍需真机验证。
 
-## 设计与架构
+## 文档导航
 
-- [移动端架构与实施方案](docs/MOBILE_ARCHITECTURE_PLAN.md)
-- [移动端 UI 与交互设计规范](docs/MOBILE_UI_SPEC.md)
-- [定稿可交互设计原型](design-demos/curatorial-studio-final.offline.html)
+| 我想… | 看这里 |
+| --- | --- |
+| 理解全局分层架构、依赖边界与数据流 | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| 查阅 AI 协作规则、常用命令与项目禁区 | [AGENTS.md](AGENTS.md) |
+| 浏览全部架构决策（ADR）与设计文档索引 | [docs/README.md](docs/README.md) |
+| 查看版本变更记录 | [CHANGELOG.md](CHANGELOG.md) |
+| 查阅 UI 视觉与弧度规范 | [docs/MOBILE_UI_SPEC.md](docs/MOBILE_UI_SPEC.md) |
+| 预览定稿可交互设计原型 | [design-demos/curatorial-studio-final.offline.html](design-demos/curatorial-studio-final.offline.html) |
