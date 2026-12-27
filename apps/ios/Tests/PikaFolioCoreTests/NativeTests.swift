@@ -142,6 +142,45 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(try photo.job(.default).style?.brand, photo.exif.camera)
     }
 
+    func testStudioLayersNamingAndPositions() throws {
+        let store = PikaStore()
+        let original = store.queuedAssets
+        store.isCollageMode = true
+        store.collageLayout = .freeform
+        store.swapCells(0, 1)
+        store.rotateCell(original[1].id)
+        store.layerEdits[0] = Layer(x: 0.3, y: 0.2, scale: 0.4, degrees: 35)
+        let board = store.work()[0]
+        XCTAssertEqual(board.layers?.first, store.layerEdits[0])
+        XCTAssertEqual(board.assets[0].id, original[1].id)
+        XCTAssertEqual(board.assets[0].rotationDeg, (original[1].rotationDeg + 90) % 360)
+        XCTAssertEqual(store.queuedAssets, original)
+        store.isCollageMode = false
+        var spec = BorderSpec.default
+        spec.type = .journey
+        spec.zoom = 2.3
+        spec.panX = -1
+        spec.panY = 0.5
+        spec.captionLayout = 1
+        spec.showWatermark = true
+        spec.watermarkStyle = 1
+        spec.outside = true
+        spec.watermarkSlot = 4
+        let style = try XCTUnwrap(original[0].job(spec).style)
+        XCTAssertEqual(style.watermarkPosition, .borderBc)
+        XCTAssertEqual(style.captionLayout, .split)
+        XCTAssertEqual(style.watermarkStyle, .filmDate)
+        XCTAssertEqual(style.panX, -1)
+        XCTAssertEqual(style.panY, 0.5)
+        store.globalBorderSpec = spec
+        var job = store.work()[0]
+        job.sequence = 7
+        job.nameTemplate = "旅途-{index}"
+        let url = try job.render(into: temp(), edge: 320, png: true, token: ExportToken())
+        XCTAssertEqual(url.lastPathComponent, "旅途-007.png")
+        XCTAssertNotNil(CGImageSourceCreateWithURL(url as CFURL,nil))
+    }
+
     func testPreviewAndRender() throws {
         let store = PikaStore()
         let dir = try temp()

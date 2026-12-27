@@ -360,6 +360,7 @@ impl QuickClient {
                         spec,
                         None,
                         ExportToken::new(),
+                        None,
                     )?
                     .pop()
                     .ok_or_else(bad)?;
@@ -758,6 +759,8 @@ mod tests {
                 watermark: String::new(),
                 outside: false,
                 style: None,
+                filename: None,
+                sequence: None,
             },
         })
         .collect();

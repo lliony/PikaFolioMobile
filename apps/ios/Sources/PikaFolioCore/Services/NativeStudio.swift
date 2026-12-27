@@ -56,6 +56,8 @@ extension PhotoAsset {
             copy.rotationDeg = rotationDeg
             copy.crop = crop
             copy.dateDay = dateDay
+            copy.takenAt = takenAt
+            copy.filename = filename
             return try copy.job(spec, directory: directory)
         }
         guard let url = directory.flatMap({ dir in localIdentifier.map { dir.appending(path: $0) } })
@@ -66,17 +68,32 @@ extension PhotoAsset {
         let caption = title + "\n" + detail
         let make = exif.make?.trimmingCharacters(in: .whitespacesAndNewlines)
         let detectedBrand = make.flatMap { $0.isEmpty ? nil : $0 } ?? exif.camera
+        let layouts: [CaptionLayout] = [.classic, .split, .centered, .minimal]
+        let marks: [WatermarkStyle] = [.text, .filmDate, .pill, .stamp, .calendar]
+        let positions: [WatermarkPosition] = spec.outside
+            ? [.borderTl, .borderTc, .borderTr, .borderBl, .borderBc, .borderBr]
+            : [.tl, .tc, .tr, .ml, .mc, .mr, .bl, .bc, .br]
+        let date = takenAt.map { Date(timeIntervalSince1970: Double($0)) } ?? Date.now
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let day = formatter.string(from: date)
         return FrameJob(id: id, source: PhotoSource(path: url.path, edits: nativeEdits),
                         frame: try spec.frame(), caption: caption,
                         watermark: spec.showWatermark ? spec.watermarkText : "", outside: spec.outside,
                         style: FrameStyle(brand: spec.brand ?? detectedBrand, fontPath: chineseFontPath,
                                           watermarkPng: spec.showWatermark ? spec.watermarkFile.map {
                                               URL.applicationSupportDirectory.appending(path: $0).path
-                                          } : nil, watermarkLeft: false, date: dateDay,
+                                          } : nil, watermarkLeft: false, date: day,
                                           recipe: (spec.recipe ?? .chrome).rawValue,
                                           parameters: (spec.recipe ?? .chrome).parameters,
-                                          film120: spec.film120 ?? false, phone: spec.phone ?? false, bodyPng: nil,
-                                          maskPng: nil, zoom: spec.zoom ?? 1.0, panX: 0, panY: 0))
+                                          film120: spec.film120 ?? false, phone: spec.phone ?? false,
+                                          bodyPng: spec.bodyFile.map { URL.applicationSupportDirectory.appending(path: $0).path },
+                                          maskPng: nil, zoom: spec.zoom ?? 1.0, panX: spec.panX ?? 0, panY: spec.panY ?? 0,
+                                          captionLayout: layouts[min(3, max(0, spec.captionLayout ?? 0))],
+                                          watermarkStyle: spec.showWatermark ? marks[min(4, max(0, spec.watermarkStyle ?? 0))] : nil,
+                                          watermarkPosition: positions[min(positions.count - 1, max(0, spec.watermarkSlot ?? 8))]),
+                        filename: filename)
     }
 }
 
@@ -121,11 +138,15 @@ public struct StudioTask: Sendable, Equatable, Identifiable {
     public let assets: [PhotoAsset]
     public let border: BorderSpec
     public let layout: CollageKind?
+    public let layers: [Layer]?
+    public var nameTemplate: String?
+    public var sequence: UInt32?
     public var id: String { layout == nil ? assets.first?.id ?? "" : "collage" }
-    public init(assets: [PhotoAsset], border: BorderSpec, layout: CollageKind?) {
+    public init(assets: [PhotoAsset], border: BorderSpec, layout: CollageKind?, layers: [Layer]? = nil) {
         self.assets = assets
         self.border = border
         self.layout = layout
+        self.layers = layout == .freeform ? layers : nil
     }
 
     public var countIssue: String? {
@@ -151,7 +172,7 @@ public struct StudioTask: Sendable, Equatable, Identifiable {
         var jobs = try assets.map { try $0.job(border, directory: $0.systemID == nil ? nil : staging) }
         if let layout {
             let url = dir.appending(path: UUID().uuidString + (png ? ".png" : ".jpg"))
-            let spec = CollageSpec(kind: layout, longEdge: edge, margin: edge/40, gap: edge/100, rgba: 0xffffffff, displayP3: displayP3)
+            let spec = CollageSpec(kind: layout, longEdge: edge, margin: edge/40, gap: edge/100, rgba: 0xffffffff, displayP3: displayP3, layers: layers)
             _ = try renderCollageToFile(sources: jobs.map(\.source), outputPath: url.path, spec: spec,
                                         format: format, jpegQuality: 92, token: token)
             return url
@@ -162,9 +183,10 @@ public struct StudioTask: Sendable, Equatable, Identifiable {
             if mask == nil { maskUnavailable() }
             jobs[0].style?.maskPng = mask
         }
+        jobs[0].sequence = sequence
         let rows = try exportBatch(jobs: jobs, directory: dir.path, global: border.frame(),
                                    output: OutputSpec(format: format, jpegQuality: 92, longEdge: edge, displayP3: displayP3, preserveExif: preserveExif, adobeRgb: adobe),
-                                   previous: nil, token: token)
+                                   previous: nil, token: token, nameTemplate: nameTemplate)
         guard let path = rows.first?.outputPath else { throw StudioIssue.render(rows.first?.failure ?? "渲染失败") }
         return URL(fileURLWithPath: path)
     }

@@ -188,6 +188,12 @@ public struct BorderSpec: Codable, Equatable, Sendable {
     public var phone: Bool?
     public var recipe: FilmRecipe?
     public var zoom: Double?
+    public var panX: Double?
+    public var panY: Double?
+    public var bodyFile: String?
+    public var captionLayout: Int?
+    public var watermarkStyle: Int?
+    public var watermarkSlot: Int?
 
     public static let `default` = BorderSpec(
         type: .brand,

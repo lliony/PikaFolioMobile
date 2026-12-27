@@ -29,7 +29,11 @@ private val chineseFontPath by lazy {
 data class Mat(val kind: FrameKind = FrameKind.BRAND, val width: Float = 6f, val caption: Boolean = true,
     val watermark: String = "", val outside: Boolean = false, val captionText: String = "", val png: String? = null, val mask: String? = null,
     val brand: String? = null, val film120: Boolean = false, val phone: Boolean = false,
-    val zoom: Double = 1.0, val recipe: FilmRecipe = FilmRecipe.CHROME, val subtitle: String = "") {
+    val zoom: Double = 1.0, val recipe: FilmRecipe = FilmRecipe.CHROME, val subtitle: String = "",
+    val panX: Double = 0.0, val panY: Double = 0.0, val bodyPng: String? = null,
+    val captionLayout: CaptionLayout = CaptionLayout.CLASSIC, val watermarkStyle: WatermarkStyle = WatermarkStyle.TEXT,
+    val watermarkSlot: Int = 8) {
+    val position get() = WatermarkPosition.entries[if (outside) 9 + watermarkSlot.coerceIn(0,5) else watermarkSlot.coerceIn(0,8)]
     val film get() = kind == FrameKind.FILM
     fun spec() = FrameSpec(kind, width.toDouble(), if (film) 0x191919ffu else 0xffffffffu, 2.2, caption)
 }
@@ -103,7 +107,8 @@ object CoreBridge {
         val text = listOf(title,detail).filter { it.isNotBlank() }.joinToString("\n")
         return FrameJob("photo",src,mat.spec(),text,mat.watermark,mat.outside,
             FrameStyle(mat.brand ?: brand, chineseFontPath, mat.png, false, photo.day.toString(),
-                mat.recipe.title, mat.recipe.parameters, mat.film120, mat.phone, null, mat.mask, mat.zoom, 0.0, 0.0))
+                mat.recipe.title, mat.recipe.parameters, mat.film120, mat.phone, mat.bodyPng, mat.mask, mat.zoom, mat.panX, mat.panY,
+                mat.captionLayout, mat.watermarkStyle.takeIf { mat.watermark.isNotBlank() }, mat.position), photo.name)
     }
 
     suspend fun send(context: Context, session: QuickClient, db: CatalogHandle, photo: Photo, mat: Mat,
@@ -130,7 +135,8 @@ object CoreBridge {
     // 预览和导出共享同一个 Rust 合成入口。每次只发布成功完成的副本。
     suspend fun render(context: Context, photos: List<Photo>, mat: Mat, layout: CollageKind?, edge: Int,
         format: FileFormat, quality: Int, token: ExportToken, preview: Boolean, displayP3: Boolean = false,
-        preserveExif: Boolean = true, adobe: Boolean = false, movie: Uri? = null): Bitmap? = withContext(Dispatchers.IO) {
+        preserveExif: Boolean = true, adobe: Boolean = false, movie: Uri? = null,
+        layers: List<Layer>? = null, nameTemplate: String? = null, sequence: UInt? = null): Bitmap? = withContext(Dispatchers.IO) {
         check(linked)
         val dir = File(if (preview) context.cacheDir.resolve("previews") else context.cacheDir, UUID.randomUUID().toString())
         check(dir.mkdirs())
@@ -140,12 +146,12 @@ object CoreBridge {
             val output = if (layout == null) {
                 val src = sources.single()
                 val photo = photos.single()
-                val job = frameJob(photo,src,mat)
-                val row = exportBatch(listOf(job),dir.path,mat.spec(),OutputSpec(format,quality.toUByte(),edge.toUInt(),displayP3,preserveExif && !preview,adobe),null,token).single()
+                val job = frameJob(photo,src,mat).copy(sequence = sequence)
+                val row = exportBatch(listOf(job),dir.path,mat.spec(),OutputSpec(format,quality.toUByte(),edge.toUInt(),displayP3,preserveExif && !preview,adobe),null,token,nameTemplate).single()
                 File(checkNotNull(row.outputPath) { row.failure ?: "渲染失败" })
             } else {
                 val file = File(dir,"collage")
-                val spec = CollageSpec(layout,edge.toUInt(),(edge/40).toUInt(),(edge/100).toUInt(),0xffffffffu,displayP3)
+                val spec = CollageSpec(layout,edge.toUInt(),(edge/40).toUInt(),(edge/100).toUInt(),0xffffffffu,displayP3,layers)
                 renderCollageToFile(sources,file.path,spec,format,quality.toUByte(),token)
                 file
             }
@@ -163,7 +169,7 @@ object CoreBridge {
                     packed
                 } else output
                 ensureActive()
-                publish(context,dir,result,format)
+                publish(context,result,format,if (layout == null) output.name else "PikaFolio-${dir.name}.${format.name.lowercase()}")
                 null
             }
         } finally {
@@ -171,11 +177,11 @@ object CoreBridge {
         }
     }
 
-    private fun publish(context: Context, dir: File, output: File, format: FileFormat) {
+    private fun publish(context: Context, output: File, format: FileFormat, name: String) {
         val resolver = context.contentResolver
         val ext = when (format) { FileFormat.JPG -> "jpeg"; FileFormat.TIFF16 -> "tiff"; else -> format.name.lowercase() }
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "PikaFolio-${dir.name}.$ext")
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
             put(MediaStore.Images.Media.MIME_TYPE, "image/$ext")
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/PikaFolio")
             put(MediaStore.Images.Media.IS_PENDING, 1)

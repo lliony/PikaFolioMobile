@@ -130,7 +130,7 @@ fun SearchTools(state: StudioState, selected: List<Photo>, tagsOpen: MutableStat
 }
 
 @Composable
-fun SettingsSheet(dark: Boolean, theme: () -> Unit, close: () -> Unit) {
+fun SettingsSheet(state: StudioState, dark: Boolean, theme: () -> Unit, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var feedback by remember { mutableStateOf("") }
@@ -141,6 +141,19 @@ fun SettingsSheet(dark: Boolean, theme: () -> Unit, close: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("深色主题",Modifier.weight(1f))
             Switch(dark,{ theme() })
+        }
+        var summary by remember { mutableStateOf("") }
+        Capsule("运行诊断与日志", selected = summary.isNotEmpty()) {
+            summary = if (summary.isNotEmpty()) "" else runCatching { state.catalog?.diagnosticSummary() }.getOrNull() ?: "图库暂不可用"
+        }
+        if (summary.isNotEmpty()) {
+            Text(summary, fontSize = 14.sp)
+            Text("仅在本机生成，已移除路径、凭据和文件名。", color = Pika.current.secondary)
+            Capsule("复制诊断摘要") {
+                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("PikaFolio",summary))
+                feedback = if (clipboard == null) "剪贴板不可用" else "诊断摘要已复制"
+            }
         }
         Capsule("清理预览与导入缓存") {
             scope.launch {

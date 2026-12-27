@@ -19,13 +19,19 @@ public struct ExportStudioView: View {
     @State private var showAllBordersSheet = false
     @State private var adjustingMargin = false
     @State private var importingMark = false
+    @State private var bodyImport = false
+    @State private var axis = 0
+    @State private var layerAxis = 0
+    @State private var showPosition = false
     @State private var showExportSheet = false
     public init(store: PikaStore) {
         self.store = store
     }
 
+    private var queue: [PhotoAsset] { store.isCollageMode ? store.collageAssets : store.queuedAssets }
+
     private var activePhoto: PhotoAsset {
-        let list = store.queuedAssets.isEmpty ? store.assets : store.queuedAssets
+        let list = queue.isEmpty ? store.assets : queue
         return list[min(activeIndex, max(0, list.count - 1))]
     }
 
@@ -67,8 +73,7 @@ public struct ExportStudioView: View {
             // Full-Bleed Wide Matting Preview Stage
             ZStack {
                 stageBackground(p)
-                NativePreview(job: StudioTask(assets: store.isCollageMode ? store.queuedAssets : [photo],
-                                              border: spec, layout: store.layout))
+                NativePreview(job: store.isCollageMode ? store.work()[0] : StudioTask(assets: [photo], border: spec, layout: nil))
                     .padding(.horizontal, 6)
                     .padding(.top, 47)
                     .padding(.bottom, 12)
@@ -78,7 +83,7 @@ public struct ExportStudioView: View {
                         // Queue switcher avatars
                         ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 4) {
-                            ForEach(Array((store.queuedAssets.isEmpty ? store.assets : store.queuedAssets).enumerated()), id: \.element.id) { idx, q in
+                            ForEach(Array((queue.isEmpty ? store.assets : queue).enumerated()), id: \.element.id) { idx, q in
                                 PhotoArtPlaceholder(asset: q)
                                     .frame(width: 22, height: 22)
                                     .clipShape(Circle())
@@ -113,45 +118,50 @@ public struct ExportStudioView: View {
             .overlay(alignment: .bottom) { Divider().opacity(0.25) }
 
             // Preview Quick Action Strip (Preserves Rotate / Crop / Global-Single Override)
-            HStack(spacing: 6) {
-                Button { store.rotateCW90(for: photo.id) } label: {
-                    PikaCeramicPill(palette: p) {
-                        Label("旋转", systemImage: "rotate.right")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(p.text)
-                    }
-                }
-                .buttonStyle(PikaScaleButtonStyle())
-
-                Menu { CropChoices(store: store, photo: photo) } label: {
-                    PikaCeramicPill(palette: p) {
-                        Label(photo.cropLabel, systemImage: "crop")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(p.text)
-                    }
-                }
-                .buttonStyle(PikaScaleButtonStyle())
-
-                Spacer()
-
-                Button {
-                    if store.exportScope == .single { store.singleOverrides.removeValue(forKey: photo.id) }
-                    store.exportScope = (store.exportScope == .global) ? .single : .global
-                } label: {
-                    PikaCeramicPill(palette: p, isActive: store.exportScope == .single) {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(store.exportScope == .single ? p.accent : p.keep)
-                                .frame(width: 6, height: 6)
-                            Text(store.exportScope.rawValue)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(store.exportScope == .single ? p.accent : p.textSub)
+            if store.isCollageMode {
+                collageControls(photo, p)
+            } else {
+                HStack(spacing: 6) {
+                    Button { store.rotateCW90(for: photo.id) } label: {
+                        PikaCeramicPill(palette: p) {
+                            Label("旋转", systemImage: "rotate.right")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(p.text)
                         }
                     }
+                    .buttonStyle(PikaScaleButtonStyle())
+
+                    Menu { CropChoices(store: store, photo: photo) } label: {
+                        PikaCeramicPill(palette: p) {
+                            Label(photo.cropLabel, systemImage: "crop")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(p.text)
+                        }
+                    }
+                    .buttonStyle(PikaScaleButtonStyle())
+
+                    Spacer()
+
+                    Button {
+                        if store.exportScope == .single { store.singleOverrides.removeValue(forKey: photo.id) }
+                        store.exportScope = (store.exportScope == .global) ? .single : .global
+                    } label: {
+                        PikaCeramicPill(palette: p, isActive: store.exportScope == .single) {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(store.exportScope == .single ? p.accent : p.keep)
+                                    .frame(width: 6, height: 6)
+                                Text(store.exportScope.rawValue)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(store.exportScope == .single ? p.accent : p.textSub)
+                            }
+                        }
+                    }
+                    .buttonStyle(PikaScaleButtonStyle())
                 }
-                .buttonStyle(PikaScaleButtonStyle())
+                .padding(.horizontal, 8)
+
             }
-            .padding(.horizontal, 8)
 
             // 4-Tab Tool Bar
             if !store.isCollageMode {
@@ -270,22 +280,35 @@ public struct ExportStudioView: View {
             store.exportScope = store.singleOverrides[id] == nil ? .global : .single
         }
         .fileImporter(isPresented: $importingMark, allowedContentTypes: [.png]) { result in
-            do {
-                let url = try result.get()
-                let access = url.startAccessingSecurityScopedResource()
-                Task {
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    do {
-                        let name = try await Task.detached {
-                            try validateWatermark(path: url.path)
-                            let name = UUID().uuidString + ".png"
-                            try FileManager.default.copyItem(at: url, to: URL.applicationSupportDirectory.appending(path: name))
+            let body = bodyImport
+            guard case let .success(url) = result else { return }
+            let access = url.startAccessingSecurityScopedResource()
+            Task {
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let name = try await Task.detached {
+                        let name = UUID().uuidString + ".png"
+                        let target = URL.applicationSupportDirectory.appending(path: name)
+                        let handle = try FileHandle(forReadingFrom: url)
+                        defer { try? handle.close() }
+                        guard let data = try handle.read(upToCount: 10 * 1024 * 1024 + 1),
+                              data.count <= 10 * 1024 * 1024 else { throw StudioIssue.missing }
+                        try data.write(to: target, options: .atomic)
+                        do {
+                            if body { try validateBodyPng(path: target.path) }
+                            else { try validateWatermark(path: target.path) }
                             return name
-                        }.value
-                        store.updateBorderSpec(for: photo.id) { $0.watermarkFile = name; $0.showWatermark = true }
-                    } catch { store.issue = "请选择不超过 10 MiB、1600 万像素的 PNG" }
-                }
-            } catch { store.issue = "请选择不超过 10 MiB、1600 万像素的 PNG" }
+                        } catch {
+                            try? FileManager.default.removeItem(at: target)
+                            throw error
+                        }
+                    }.value
+                    store.updateBorderSpec(for: photo.id) {
+                        if body { $0.bodyFile = name }
+                        else { $0.watermarkFile = name; $0.showWatermark = true }
+                    }
+                } catch { store.issue = body ? "请选择有透明区域和可见机身的 PNG（≤10 MiB，≤1600 万像素）" : "请选择不超过 10 MiB、1600 万像素的 PNG" }
+            }
         }
         .sheet(isPresented: $showAllBordersSheet) {
             allBordersSheet(photo: photo, spec: spec, palette: p)
@@ -304,43 +327,59 @@ public struct ExportStudioView: View {
 
     private func frameControls(_ photo: PhotoAsset, _ spec: BorderSpec, _ p: PikaPalette) -> some View {
         let advanced = [.filmScan, .cameraFlip, .fujiRecipe, .journey, .brand].contains(spec.type)
-        return HStack(spacing: 6) {
-            if advanced && !adjustingMargin {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        switch spec.type {
-                        case .filmScan:
-                            choices(photo, \.film120, [false, true], false, p) { $0 ? "120 (1:1)" : "135 (3:2)" }
-                        case .cameraFlip:
-                            choices(photo, \.phone, [false, true], false, p) { $0 ? "手机机身" : "相机机身" }
-                        case .fujiRecipe:
-                            choices(photo, \.recipe, FilmRecipe.allCases, .chrome, p) { $0.rawValue }
-                        case .journey:
-                            choices(photo, \.zoom, [1.0, 1.2, 1.5], 1.0, p) { "\($0)×" }
-                        case .brand:
-                            ForEach(["自动识别","Leica","Fujifilm","Hasselblad","Sony","Canon","Nikon","Apple"], id: \.self) { name in
-                                chip(name, (spec.brand ?? "自动识别") == name, p) {
-                                    store.updateBorderSpec(for: photo.id) {
-                                        $0.brand = name == "自动识别" ? nil : name
-                                        $0.showCaption = true
+        return VStack(spacing: 4) {
+            if spec.type == .journey && !adjustingMargin {
+                let paths: [WritableKeyPath<BorderSpec, Double?>] = [\.zoom, \.panX, \.panY]
+                let value: Double = spec[keyPath: paths[axis]] ?? (axis == 0 ? 1.0 : 0.0)
+                adjustment(["缩放","平移 X","平移 Y"], $axis, value, axis == 0 ? 1...2.3 : -1...1, p) { next in
+                    store.updateBorderSpec(for: photo.id) { $0[keyPath: paths[axis]] = next }
+                }
+            }
+            HStack(spacing: 6) {
+                if advanced && !adjustingMargin {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            switch spec.type {
+                            case .filmScan:
+                                choices(photo, \.film120, [false, true], false, p) { $0 ? "120 (1:1)" : "135 (3:2)" }
+                            case .cameraFlip:
+                                chip(spec.bodyFile == nil ? "导入机身 PNG" : "恢复默认机身", spec.bodyFile != nil, p) {
+                                    if spec.bodyFile == nil { bodyImport = true; importingMark = true }
+                                    else { store.updateBorderSpec(for: photo.id) { $0.bodyFile = nil } }
+                                }
+                                choices(photo, \.phone, [false, true], false, p) { $0 ? "手机机身" : "相机机身" }
+                            case .fujiRecipe:
+                                choices(photo, \.recipe, FilmRecipe.allCases, .chrome, p) { $0.rawValue }
+                            case .journey:
+                                chip("复位窗景", false, p) {
+                                    axis = 0
+                                    store.updateBorderSpec(for: photo.id) { $0.zoom = 1; $0.panX = 0; $0.panY = 0 }
+                                }
+                            case .brand:
+                                ForEach(["自动识别","Leica","Fujifilm","Hasselblad","Sony","Canon","Nikon","Apple"], id: \.self) { name in
+                                    chip(name, (spec.brand ?? "自动识别") == name, p) {
+                                        store.updateBorderSpec(for: photo.id) {
+                                            $0.brand = name == "自动识别" ? nil : name
+                                            $0.showCaption = true
+                                        }
                                     }
                                 }
+                            default: EmptyView()
                             }
-                        default: EmptyView()
                         }
-                    }
-                }.id(spec.type)
-                chip("留白 \(Int(spec.marginMm))mm", false, p) { adjustingMargin = true }
-            } else {
-                Text("卡纸留白").foregroundStyle(p.textSub)
-                Slider(value: field(photo, \.marginMm), in: 8...30, step: 1).tint(p.accent)
-                Text("\(Int(spec.marginMm))mm").monospacedDigit().foregroundStyle(p.accent)
-                if advanced { chip("完成", true, p) { adjustingMargin = false } }
+                    }.id(spec.type)
+                    chip("留白 \(Int(spec.marginMm))mm", false, p) { adjustingMargin = true }
+                } else {
+                    Text("卡纸留白").foregroundStyle(p.textSub)
+                    Slider(value: field(photo, \.marginMm), in: 8...30, step: 1).tint(p.accent)
+                    Text("\(Int(spec.marginMm))mm").monospacedDigit().foregroundStyle(p.accent)
+                    if advanced { chip("完成", true, p) { adjustingMargin = false } }
+                }
             }
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 6).frame(height: 38)
+            .background(Capsule().fill(p.surfaceSubtle))
         }
-        .font(.system(size: 12, weight: .semibold))
-        .padding(.horizontal, 6).frame(height: 38)
-        .background(Capsule().fill(p.surfaceSubtle))
     }
 
     private func choices<T: Hashable>(_ photo: PhotoAsset, _ key: WritableKeyPath<BorderSpec,T?>,
@@ -388,6 +427,9 @@ public struct ExportStudioView: View {
     @ViewBuilder private func parameters(_ photo: PhotoAsset, _ spec: BorderSpec) -> some View {
         if activeTab == .caption {
             Toggle("显示信息条", isOn: field(photo, \.showCaption))
+            options(["经典","分栏","居中","极简"], spec.captionLayout ?? 0) { index in
+                store.updateBorderSpec(for: photo.id) { $0.captionLayout = index; $0.showCaption = true }
+            }
             TextField("主标题 / 机型", text: field(photo, \.captionText))
                 .textFieldStyle(.roundedBorder).disabled(!spec.showCaption)
             TextField("拍摄参数 / 地点日期", text: Binding(get: { spec.subtitle ?? "" }, set: { value in
@@ -397,17 +439,34 @@ public struct ExportStudioView: View {
         } else if activeTab == .watermark {
             HStack {
                 Toggle("水印", isOn: field(photo, \.showWatermark))
-                Button(spec.watermarkFile == nil ? "导入 PNG" : "切回文字") {
-                    if spec.watermarkFile == nil { importingMark = true }
+                chip(spec.watermarkFile == nil ? "导入 PNG" : "切回文字", false, store.palette) {
+                    if spec.watermarkFile == nil { bodyImport = false; importingMark = true }
                     else { store.updateBorderSpec(for: photo.id) { $0.watermarkFile = nil } }
-                }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                }
+                chip(spec.outside ? "框外方位" : "照片内方位", true, store.palette) { showPosition = true }
+                    .sheet(isPresented: $showPosition) {
+                        positionPicker(photo).presentationDetents([.medium])
+                    }
             }
-            HStack {
-                if spec.watermarkFile == nil {
-                    TextField("文字 · 自动反色", text: field(photo, \.watermarkText)).textFieldStyle(.roundedBorder)
-                } else { Text("PNG 图形水印") }
-                Toggle("框外", isOn: field(photo, \.outside)).fixedSize()
-            }.disabled(!spec.showWatermark)
+            if spec.watermarkFile == nil {
+                options(["文字","胶片日期","胶囊","印章","日历"], spec.watermarkStyle ?? 0) { index in
+                    store.updateBorderSpec(for: photo.id) { $0.watermarkStyle = index; $0.showWatermark = true }
+                }
+                if [1,4].contains(spec.watermarkStyle ?? 0) {
+                    Text("使用拍摄日期，缺失时使用今天").foregroundStyle(store.palette.textSub)
+                } else {
+                    HStack {
+                        TextField("文字 · 自动反色", text: field(photo, \.watermarkText)).textFieldStyle(.roundedBorder)
+                        Menu("摄影短语") {
+                            ForEach(["光影留白","胶片纪行","慢门时光"], id: \.self) { phrase in
+                                Button(phrase) { store.updateBorderSpec(for: photo.id) {
+                                    $0.watermarkText = phrase; $0.showWatermark = true
+                                } }
+                            }
+                        }.fixedSize()
+                    }
+                }
+            }
         } else {
             PresetStrip(store: store, photo: photo)
             HStack {
@@ -417,6 +476,82 @@ public struct ExportStudioView: View {
                 } }
             }
         }
+    }
+
+    private func options(_ names: [String], _ selected: Int, action: @escaping (Int) -> Void) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                ForEach(names.indices, id: \.self) { i in
+                    chip(names[i], i == selected, store.palette) { action(i) }
+                }
+            }
+        }
+    }
+
+    private func positionPicker(_ photo: PhotoAsset) -> some View {
+        let spec = store.borderSpec(for: photo.id)
+        let names = spec.outside ? ["左上","上中","右上","左下","下中","右下"] :
+            ["左上","上中","右上","左中","居中","右中","左下","下中","右下"]
+        return VStack(spacing: 12) {
+            Picker("水印位置", selection: field(photo, \.outside)) {
+                Text("照片内").tag(false)
+                Text("边框外").tag(true)
+            }.pickerStyle(.segmented)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3)) {
+                ForEach(names.indices, id: \.self) { i in
+                    chip(names[i], min(spec.watermarkSlot ?? 8, names.count - 1) == i, store.palette) {
+                        store.updateBorderSpec(for: photo.id) { $0.watermarkSlot = i; $0.showWatermark = true }
+                        showPosition = false
+                    }
+                }
+            }
+            if spec.outside { Text("边框不足时自动移到照片内").font(.caption) }
+        }.padding().background(store.palette.surface)
+    }
+
+    private func adjustment(_ names: [String], _ axis: Binding<Int>, _ value: Double,
+                            _ range: ClosedRange<Double>, _ p: PikaPalette, change: @escaping (Double) -> Void) -> some View {
+        HStack {
+            Menu {
+                ForEach(names.indices, id: \.self) { i in Button(names[i]) { axis.wrappedValue = i } }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(names[axis.wrappedValue])
+                    Image(systemName: "chevron.down").font(.caption2)
+                }.padding(.horizontal, 10).frame(height: 38).background(p.surfaceSubtle, in: Capsule())
+            }.fixedSize().accessibilityHint("切换调整项目")
+            Slider(value: Binding(get: { value }, set: change), in: range, step: range.upperBound > 10 ? 1 : 0.01)
+                .accessibilityLabel(names[axis.wrappedValue])
+            Text(range.upperBound > 10 ? "\(Int(value))°" : "\(Int((value * 100).rounded()))%")
+                .monospacedDigit().frame(width: 50)
+        }.font(.caption).padding(.horizontal).tint(p.accent)
+    }
+
+    private func collageControls(_ photo: PhotoAsset, _ p: PikaPalette) -> some View {
+        let i = queue.firstIndex(where: { $0.id == photo.id }) ?? 0
+        let layer = store.layer(i)
+        let keys: [WritableKeyPath<Layer, Double>] = [\.x, \.y, \.scale, \.degrees]
+        let ranges: [ClosedRange<Double>] = [0...1, 0...1, 0.05...1, -180...180]
+        return VStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    Text("第 \(i+1) 格")
+                    chip("左移", false, p) { store.swapCells(i, i-1); activeIndex = i-1 }.disabled(i == 0)
+                    chip("右移", false, p) { store.swapCells(i, i+1); activeIndex = i+1 }.disabled(i+1 >= queue.count)
+                    chip("顺转 90°", false, p) { store.rotateCell(photo.id) }
+                    if store.layout == .freeform {
+                        chip("复位", false, p) { store.layerEdits[i] = nil }
+                    }
+                }
+            }
+            if store.layout == .freeform {
+                adjustment(["位置 X","位置 Y","缩放","角度"], $layerAxis, layer[keyPath: keys[layerAxis]], ranges[layerAxis], p) { value in
+                    var next = layer
+                    next[keyPath: keys[layerAxis]] = value
+                    store.layerEdits[i] = next
+                }
+            }
+        }.font(.caption).padding(.horizontal, 10)
     }
 
     private func allBordersSheet(photo: PhotoAsset, spec: BorderSpec, palette p: PikaPalette) -> some View {

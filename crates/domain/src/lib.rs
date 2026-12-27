@@ -291,6 +291,42 @@ model!(
         pub cells: Vec<PixelRect>,
     }
 );
+choices!(
+    CaptionLayout,
+    "kebab-case",
+    Classic,
+    Split,
+    Centered,
+    Minimal
+);
+choices!(
+    WatermarkStyle,
+    "kebab-case",
+    Text,
+    FilmDate,
+    Pill,
+    Stamp,
+    Calendar
+);
+choices!(
+    WatermarkPosition,
+    "snake_case",
+    Tl,
+    Tc,
+    Tr,
+    Ml,
+    Mc,
+    Mr,
+    Bl,
+    Bc,
+    Br,
+    BorderTl,
+    BorderTc,
+    BorderTr,
+    BorderBl,
+    BorderBc,
+    BorderBr
+);
 model!(
     #[derive(Default)]
     pub struct FrameStyle {
@@ -308,6 +344,12 @@ model!(
         pub zoom: Option<f64>,
         pub pan_x: f64,
         pub pan_y: f64,
+        #[serde(default)]
+        pub caption_layout: Option<CaptionLayout>,
+        #[serde(default)]
+        pub watermark_style: Option<WatermarkStyle>,
+        #[serde(default)]
+        pub watermark_position: Option<WatermarkPosition>,
     }
 );
 model!(
@@ -319,6 +361,42 @@ model!(
     }
 );
 
+/// 未提供拍摄时间时，批量命名和日期水印共用 UTC 日期。
+pub fn today_utc() -> String {
+    let mut days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        / 86400;
+    let mut year = 1970u64;
+    loop {
+        let leap =
+            year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+        for (m, len) in [
+            31,
+            28 + u64::from(leap),
+            31,
+            30,
+            31,
+            30,
+            31,
+            31,
+            30,
+            31,
+            30,
+            31,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if days < len {
+                return format!("{year:04}{:02}{:02}", m + 1, days + 1);
+            }
+            days -= len;
+        }
+        year += 1;
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -102,6 +102,10 @@ pub fn export_edited(
         && (spec.kind != BorderType::None
             || spec.caption.enabled
             || !spec.watermark.text.is_empty()
+            || matches!(
+                spec.style.watermark_style,
+                Some(WatermarkStyle::FilmDate | WatermarkStyle::Calendar)
+            )
             || spec.style.watermark_png.is_some())
     {
         return Err(PikaError::Unsupported(
@@ -260,6 +264,8 @@ fn write(
 }
 
 pub struct BatchItem {
+    pub filename: Option<String>,
+    pub sequence: Option<u32>,
     pub id: String,
     pub source: Source,
     pub frame: Option<BorderSpec>,
@@ -268,6 +274,52 @@ pub struct BatchResult {
     pub id: String,
     pub result: Result<std::path::PathBuf>,
 }
+fn output_stem(template: Option<&str>, name: &str, date: Option<&str>, index: u32) -> String {
+    let template = template
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("{name}-PikaFolio");
+    let date: String = date
+        .unwrap_or_default()
+        .chars()
+        .filter(char::is_ascii_digit)
+        .take(8)
+        .collect();
+    let date = if date.len() == 8 {
+        date
+    } else {
+        pika_domain::today_utc()
+    };
+    let expanded = template
+        .chars()
+        .take(256)
+        .collect::<String>()
+        .replace("{index}", &format!("{index:03}"))
+        .replace("{date}", &date)
+        .replace("{name}", &name.chars().take(128).collect::<String>());
+    let mut out = String::new();
+    for ch in expanded.chars() {
+        if out.len() + ch.len_utf8() > 200 {
+            break;
+        }
+        out.push(
+            if ch.is_control()
+                || r#"/\:*?"<>|"#.contains(ch)
+                || matches!(ch,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+            {
+                '_'
+            } else {
+                ch
+            },
+        );
+    }
+    let clean = out.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if clean.is_empty() {
+        format!("photo-{index:03}")
+    } else {
+        clean.into()
+    }
+}
 pub fn export_batch(
     items: &[BatchItem],
     dir: &Path,
@@ -275,21 +327,31 @@ pub fn export_batch(
     opts: &ExportOptions,
     cancel: &CancelToken,
     previous: Option<&[BatchResult]>,
+    name_template: Option<String>,
 ) -> Vec<BatchResult> {
     items
         .iter()
-        .filter(|item| {
+        .enumerate()
+        .filter(|(_, item)| {
             previous.is_none_or(|prior| prior.iter().any(|r| r.id == item.id && r.result.is_err()))
         })
-        .map(|item| {
+        .map(|(index, item)| {
             let run = || {
                 cancel.check()?;
                 std::fs::create_dir_all(dir)?;
                 let input = &item.source.path;
-                let stem = input
+                let original = item.filename.as_deref().map(Path::new).unwrap_or(input);
+                let stem = original
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or("photo");
+                let date = item.frame.as_ref().unwrap_or(global).style.date.as_deref();
+                let stem = output_stem(
+                    name_template.as_deref(),
+                    stem,
+                    date,
+                    item.sequence.unwrap_or(index as u32 + 1),
+                );
                 let ext = match opts.format {
                     ExportFormat::Jpg => "jpg",
                     ExportFormat::Png => "png",
@@ -302,7 +364,7 @@ pub fn export_batch(
                     } else {
                         format!("-{i}")
                     };
-                    let dest = dir.join(format!("{stem}-PikaFolio{suffix}.{ext}"));
+                    let dest = dir.join(format!("{stem}{suffix}.{ext}"));
                     match export_edited(
                         input,
                         &dest,

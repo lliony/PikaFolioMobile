@@ -23,6 +23,13 @@ pub fn load_png(path: &str) -> Result<DynamicImage> {
     }
     DynamicImage::from_decoder(decoder).map_err(err)
 }
+pub fn load_body_png(path: &str) -> Result<DynamicImage> {
+    let image = load_png(path)?.into_rgba8();
+    if !image.pixels().any(|p| p[3] < 255) || !image.pixels().any(|p| p[3] > 0) {
+        return Err(PikaError::Invalid("机身 PNG 需要透明区域和可见内容"));
+    }
+    Ok(DynamicImage::ImageRgba8(image))
+}
 pub fn blur(src: &RgbaImage, w: u32, h: u32) -> RgbaImage {
     let small = DynamicImage::ImageRgba8(src.clone()).resize_to_fill(
         (w / 8).max(1),
@@ -319,7 +326,12 @@ pub fn compose(
     imageops::overlay(out, &photo, r.x.into(), r.y.into());
     if s.kind == CameraFlip {
         if let Some(path) = &a.body_png {
-            imageops::overlay(out, &load_png(path)?.resize_exact(w, h, Triangle), 0, 0)
+            imageops::overlay(
+                out,
+                &load_body_png(path)?.resize_exact(w, h, Triangle),
+                0,
+                0,
+            )
         }
     }
     Ok(())

@@ -89,8 +89,43 @@ public final class PikaStore {
         case .backdropStrip: return .backdropStrip
         }
     }
+    private var collageOrder: [String] = []
+    private var turns: [String: Int] = [:]
+    public var layerEdits: [Int: Layer] = [:]
+
+    public var collageAssets: [PhotoAsset] {
+        let queued = queuedAssets
+        let order = collageOrder.filter { id in queued.contains { $0.id == id } }
+        let sorted = order.compactMap { id in queued.first { $0.id == id } } + queued.filter { !order.contains($0.id) }
+        return sorted.map { asset in
+            var copy = asset
+            for _ in 0..<(turns[asset.id] ?? 0) { copy.rotateCW90() }
+            return copy
+        }
+    }
+
+    public func rotateCell(_ id: String) { turns[id] = ((turns[id] ?? 0) + 1) % 4 }
+
+    public func swapCells(_ a: Int, _ b: Int) {
+        var ids = collageAssets.map(\.id)
+        guard ids.indices.contains(a), ids.indices.contains(b) else { return }
+        ids.swapAt(a, b)
+        collageOrder = ids
+    }
+
+    public func layer(_ index: Int) -> Layer {
+        let cols = max(1, Int(ceil(sqrt(Double(queuedAssets.count)))))
+        return layerEdits[index] ?? Layer(x: (Double(index % cols) + 0.5) / Double(cols),
+                                          y: (Double(index / cols) + 0.5) / Double(cols),
+                                          scale: 0.92 / Double(cols), degrees: 0)
+    }
+
     public func work() -> [StudioTask] {
-        if isCollageMode { return [StudioTask(assets: queuedAssets, border: globalBorderSpec, layout: layout)] }
+        if isCollageMode {
+            let photos = collageAssets
+            return [StudioTask(assets: photos, border: globalBorderSpec, layout: layout,
+                               layers: layout == .freeform ? photos.indices.map(layer) : nil)]
+        }
         return queuedAssets.map { StudioTask(assets: [$0], border: borderSpec(for: $0.id), layout: nil) }
     }
     public static func live() -> PikaStore {

@@ -65,6 +65,25 @@ pub fn label(
     alpha: u8,
     right: bool,
 ) {
+    aligned_label(
+        img,
+        font,
+        text,
+        a,
+        alpha,
+        if right { 1. } else { 0.5 },
+        None,
+    )
+}
+pub fn aligned_label(
+    img: &mut RgbaImage,
+    font: &Fonts<'_>,
+    text: &str,
+    a: PixelRect,
+    alpha: u8,
+    align: f32,
+    ink: Option<[u8; 3]>,
+) {
     if a.w < 2 || a.h < 2 || a.x + a.w > img.width() || a.y + a.h > img.height() || text.is_empty()
     {
         return;
@@ -80,7 +99,7 @@ pub fn label(
     let advance: f32 = ids.iter().map(|&pair| advance_at(pair, a.h as f32)).sum();
     let size = a.h as f32 * (a.w as f32 / advance).min(1.);
     let width: f32 = ids.iter().map(|&pair| advance_at(pair, size)).sum();
-    let mut x = a.x as f32 + (a.w as f32 - width).max(0.) * if right { 1. } else { 0.5 };
+    let mut x = a.x as f32 + (a.w as f32 - width).max(0.) * align;
 
     let light: u32 = (0..16)
         .map(|i| {
@@ -92,6 +111,7 @@ pub fn label(
         })
         .sum();
     let c = if light > 16 * 1280 { 12 } else { 255 };
+    let [red, green, blue] = ink.unwrap_or([c; 3]);
     for ((font, id), _ch) in ids.into_iter().zip(text.chars()) {
         #[cfg(target_os = "ios")]
         if id.0 == 0 {
@@ -101,9 +121,9 @@ pub fn label(
             apple_glyph(_ch, side, |dx, dy, v| {
                 if left + dx < a.x + a.w && top + dy < a.y + a.h {
                     img.get_pixel_mut(left + dx, top + dy).blend(&Rgba([
-                        c,
-                        c,
-                        c,
+                        red,
+                        green,
+                        blue,
                         (v as u16 * alpha as u16 / 255) as u8,
                     ]));
                 }
@@ -121,9 +141,9 @@ pub fn label(
                     && (a.y..a.y + a.h).contains(&(yy as u32))
                 {
                     img.get_pixel_mut(xx as u32, yy as u32).blend(&Rgba([
-                        c,
-                        c,
-                        c,
+                        red,
+                        green,
+                        blue,
                         (v * alpha as f32).round() as u8,
                     ]));
                 }

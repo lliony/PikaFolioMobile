@@ -172,7 +172,7 @@ fun GalleryScreen(
             }
             var settings by remember { mutableStateOf(false) }
             IconButton({ settings = true }) { Icon(Icons.Outlined.Settings,"设置", tint = c.accent) }
-            if (settings) SettingsSheet(dark,theme) { settings = false }
+            if (settings) SettingsSheet(state,dark,theme) { settings = false }
             Capsule(if (multi) "完成" else "多选", selected = multi) { multi = !multi; selected = emptySet() }
         }
         SearchTools(state,chosenPhotos,tagsOpen) { selected = emptySet() }

@@ -19,6 +19,7 @@ pub enum CoreError {
 }
 impl From<d::PikaError> for CoreError {
     fn from(e: d::PikaError) -> Self {
+        record_error(&e);
         use d::PikaError::*;
         match e {
             Invalid(s) => Self::Invalid { detail: s.into() },
@@ -232,3 +233,26 @@ pub use library::*;
 pub use studio::*;
 mod quick;
 pub use quick::*;
+
+// 仅保留固定类别，不让原始错误、路径或凭据进入诊断缓存。
+static RECENT_ERRORS: std::sync::Mutex<std::collections::VecDeque<&'static str>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+fn record_error(error: &d::PikaError) {
+    use d::PikaError::*;
+    let category = match error {
+        Invalid(_) => "参数无效",
+        Unsupported(_) => "不支持的格式",
+        NotFound => "找不到资产",
+        Catalog(_) => "图库错误",
+        Decode(_) => "解码失败",
+        Encode(_) => "编码失败",
+        Io(_) => "文件错误",
+        Cancelled => return,
+    };
+    if let Ok(mut errors) = RECENT_ERRORS.lock() {
+        if errors.len() >= 5 {
+            errors.pop_front();
+        }
+        errors.push_back(category);
+    }
+}

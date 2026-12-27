@@ -64,6 +64,12 @@ fun Mat.encode() = org.json.JSONObject().apply {
     put("film120",film120)
     put("phone",phone)
     put("zoom",zoom)
+    put("panX",panX)
+    put("panY",panY)
+    put("bodyPng",bodyPng)
+    put("captionLayout",captionLayout.name)
+    put("watermarkStyle",watermarkStyle.name)
+    put("watermarkSlot",watermarkSlot)
     put("recipe",recipe.name)
 }
 
@@ -84,4 +90,9 @@ fun readFrame(obj: org.json.JSONObject) = Mat(FrameKind.valueOf(obj.getString("k
         obj.getBoolean("caption"),obj.getString("watermark"),obj.getBoolean("outside"),obj.getString("captionText"),obj.optString("png").ifBlank { null },obj.optString("mask").ifBlank { null },
         brand = obj.optString("brand").ifBlank { null }, film120 = obj.optBoolean("film120"),
         phone = obj.optBoolean("phone"), zoom = obj.optDouble("zoom",1.0),
+        panX = obj.optDouble("panX",0.0), panY = obj.optDouble("panY",0.0),
+        bodyPng = obj.optString("bodyPng").ifBlank { null },
+        captionLayout = CaptionLayout.valueOf(obj.optString("captionLayout","CLASSIC")),
+        watermarkStyle = WatermarkStyle.valueOf(obj.optString("watermarkStyle","TEXT")),
+        watermarkSlot = obj.optInt("watermarkSlot",8),
         recipe = FilmRecipe.valueOf(obj.optString("recipe","CHROME")), subtitle = obj.optString("subtitle"))

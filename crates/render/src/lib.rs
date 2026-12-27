@@ -5,7 +5,7 @@ mod layouts;
 mod typography;
 use composition::decorate;
 pub use composition::{apply_edit, compute_collage_plan, render_collage};
-pub use frames::load_png;
+pub use frames::{load_body_png, load_png};
 use image::{imageops, DynamicImage, Rgba, RgbaImage};
 use pika_domain::*;
 

@@ -169,6 +169,8 @@ fn retry_and_cancel() {
         .enumerate()
         .map(|(i, name)| BatchItem {
             id: i.to_string(),
+            filename: None,
+            sequence: None,
             source: source(name),
             frame: (i == 2).then(BorderSpec::default),
         })
@@ -184,6 +186,7 @@ fn retry_and_cancel() {
             },
             cancel,
             prev,
+            None,
         )
     };
     let token = CancelToken::default();
@@ -206,4 +209,71 @@ fn retry_and_cancel() {
         .iter()
         .all(|r| matches!(r.result, Err(PikaError::Cancelled))));
     assert_eq!(dir.path().read_dir().unwrap().count(), 3);
+}
+
+#[test]
+fn template_sandbox_and_collision() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut frame = BorderSpec::default();
+    frame.style.date = Some("2026-12-27".into());
+    let item = BatchItem {
+        id: "a".into(),
+        source: source("kyoto"),
+        frame: None,
+        filename: Some("光影.png".into()),
+        sequence: Some(7),
+    };
+    let run = |template: &str| {
+        export_batch(
+            std::slice::from_ref(&item),
+            dir.path(),
+            &frame,
+            &ExportOptions {
+                target_long_edge: 64,
+                ..Default::default()
+            },
+            &CancelToken::default(),
+            None,
+            Some(template.into()),
+        )
+        .remove(0)
+        .result
+        .unwrap()
+    };
+    let template = "{date}-{name}-{index}";
+    assert_eq!(run(template), dir.path().join("20261227-光影-007.jpg"));
+    assert_eq!(run(template), dir.path().join("20261227-光影-007-1.jpg"));
+    for t in [
+        "../../hello/{name}",
+        "C:\\test\\foo\0",
+        "...",
+        &"光".repeat(512),
+    ] {
+        let path = run(t);
+        assert_eq!(path.parent(), Some(dir.path()));
+        assert!(!path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .contains(['\\', ':']));
+        image::open(path).unwrap();
+    }
+}
+
+#[test]
+fn body_requires_visible_and_transparent_pixels() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("body.png");
+    let load = || pika_render::load_body_png(file.to_str().unwrap());
+    std::fs::write(&file, b"not a png").unwrap();
+    assert!(load().is_err());
+    let mut body = image::RgbaImage::new(10, 10);
+    body.save(&file).unwrap();
+    assert!(load().is_err());
+    body.fill(255);
+    body.save(&file).unwrap();
+    assert!(load().is_err());
+    body.put_pixel(4, 4, image::Rgba([0; 4]));
+    body.save(&file).unwrap();
+    assert!(load().is_ok());
 }

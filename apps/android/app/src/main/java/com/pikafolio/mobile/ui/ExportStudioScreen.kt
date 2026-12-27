@@ -34,16 +34,33 @@ import androidx.compose.ui.semantics.*
 import uniffi.pika_core.*
 import kotlin.math.roundToInt
 
+private enum class PngTarget { WATERMARK, BODY, MASK }
+
 private val names = listOf("无边框","纯色","品牌","拍立得","胶片","海报","悬浮","撕边","胶片扫描","旅行","旅程","相机翻转","富士配方","破框")
 
 @Composable
 fun ExportStudioScreen(
     state: StudioState,
-    queue: List<Photo>, global: MutableState<Mat>, overrides: MutableMap<String,Mat>,
+    originals: List<Photo>, global: MutableState<Mat>, overrides: MutableMap<String,Mat>,
     update: (Photo) -> Unit, gallery: () -> Unit
 ) {
     val c = Pika.current
     var selected by remember { mutableStateOf("") }
+    var collage by remember { mutableStateOf(false) }
+    var kind by remember { mutableStateOf(CollageKind.GRID) }
+    val ids = originals.map { it.uri }
+    var order by remember(ids) { mutableStateOf(ids) }
+    val turns = remember(ids) { mutableStateMapOf<String,Int>() }
+    val edits = remember(ids) { mutableStateMapOf<Int,Layer>() }
+    val queue = if (!collage) originals else order.map { id ->
+        var item = originals.first { it.uri == id }
+        repeat(turns[id] ?: 0) { item = item.rotated() }
+        item
+    }
+    val layers = if (collage && kind == CollageKind.FREEFORM) {
+        val cols = kotlin.math.ceil(kotlin.math.sqrt(queue.size.toDouble())).toInt().coerceAtLeast(1)
+        queue.indices.map { i -> edits[i] ?: Layer((i%cols + 0.5)/cols,(i/cols + 0.5)/cols,0.92/cols,0.0) }
+    } else null
     val photo = queue.firstOrNull { it.uri == selected } ?: queue.firstOrNull()
     if (photo == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -59,8 +76,9 @@ fun ExportStudioScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var importError by remember { mutableStateOf<String?>(null) }
-    var pickingMask by remember { mutableStateOf(false) }
+    var importTarget by remember { mutableStateOf(PngTarget.WATERMARK) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val target = importTarget
         if (uri != null) scope.launch {
             importError = null
             try {
@@ -80,20 +98,20 @@ fun ExportStudioScreen(
                                 }
                             }
                         }
-                        validateWatermark(file.path)
+                        if (target == PngTarget.BODY) validateBodyPng(file.path) else validateWatermark(file.path)
                         file.path
                     } catch (e: Exception) { file.delete(); throw e }
                 }
-                if (pickingMask) overrides[photo.uri] = mat.copy(mask = path)
+                if (target == PngTarget.BODY) change(mat.copy(bodyPng = path))
+                else if (target == PngTarget.MASK) overrides[photo.uri] = mat.copy(mask = path)
                 else change(mat.copy(png = path,watermark = ""))
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { importError = "请选择不超过 10 MiB、1600 万像素的 PNG" }
+            catch (_: Exception) { importError = if (target == PngTarget.BODY) "请选择有透明区域和可见机身的 PNG（≤10 MiB，≤1600 万像素）" else "请选择不超过 10 MiB、1600 万像素的 PNG" }
         }
     }
     var tab by remember { mutableIntStateOf(0) }
     var stage by remember { mutableIntStateOf(0) }
-    var collage by remember { mutableStateOf(false) }
-    var kind by remember { mutableStateOf(CollageKind.GRID) }
+
     var all by remember { mutableStateOf(false) }
     var output by remember { mutableStateOf(false) }
     val stages = listOf(c.stage, Color.White, Color(0xFF797774), Color(0xFF101112))
@@ -118,7 +136,7 @@ fun ExportStudioScreen(
             Capsule("导出 ${queue.size}", primary = true) { output = true }
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(stages[stage]),contentAlignment = Alignment.Center) {
-                Artwork(if (collage) queue else listOf(photo),mat,kind.takeIf { collage })
+                Artwork(if (collage) queue else listOf(photo),mat,kind.takeIf { collage },layers)
                 Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     LazyRow(Modifier.weight(1f),horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         items(queue, key = { it.uri }) { item ->
@@ -131,6 +149,30 @@ fun ExportStudioScreen(
                 }
             }
         if (collage) {
+            val i = queue.indexOf(photo)
+            fun move(to: Int) {
+                selected = photo.uri
+                order = order.toMutableList().apply { add(to, removeAt(i)) }
+            }
+            Rail {
+                Text("第 ${i+1} 格")
+                if (i > 0) Capsule("左移") { move(i-1) }
+                if (i < queue.lastIndex) Capsule("右移") { move(i+1) }
+                Capsule("顺转 90°") { turns[photo.uri] = ((turns[photo.uri] ?: 0) + 1) % 4 }
+                if (layers != null) Capsule("复位") { edits.remove(i) }
+            }
+            if (layers != null) {
+                val layer = layers[i]
+                Adjustment(listOf("位置 X","位置 Y","缩放","角度"), listOf(layer.x,layer.y,layer.scale,layer.degrees),
+                    listOf(0f..1f,0f..1f,0.05f..1f,-180f..180f)) { axis, value ->
+                    edits[i] = when (axis) {
+                        0 -> layer.copy(x = value)
+                        1 -> layer.copy(y = value)
+                        2 -> layer.copy(scale = value)
+                        else -> layer.copy(degrees = value)
+                    }
+                }
+            }
             Rail {
                 listOf("等格网格","横向长图","纵向长图","自适应","瀑布流","1+2 杂志","自由画板","背景浮框").forEachIndexed { i,label ->
                     Capsule(label,selected = kind.ordinal == i) { kind = CollageKind.entries[i] }
@@ -140,7 +182,7 @@ fun ExportStudioScreen(
             Rail {
                 if (mat.kind == FrameKind.POPOUT) {
                     Capsule(if (mat.mask == null) "导入主体蒙版" else "移除蒙版") {
-                        if (mat.mask == null) { pickingMask = true; picker.launch("image/png") }
+                        if (mat.mask == null) { importTarget = PngTarget.MASK; picker.launch("image/png") }
                         else change(mat.copy(mask = null))
                     }
                     importError?.let { Text(it,color = c.reject) }
@@ -165,7 +207,9 @@ fun ExportStudioScreen(
                 }
                 Box(Modifier.align(Alignment.BottomStart).offset(x=x+cell/2-14.dp).size(28.dp,2.dp).background(c.accent,Pill))
             }
-            Column(Modifier.heightIn(max=166.dp).verticalScroll(rememberScrollState())) {
+            val toolHeight = if (tab == 0 && mat.kind == FrameKind.JOURNEY || tab == 2) 230.dp else 166.dp
+            val scroll = key(tab) { rememberScrollState() }
+            Column(Modifier.heightIn(max = toolHeight).verticalScroll(scroll)) {
                 when (tab) {
                     0 -> {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
@@ -175,28 +219,75 @@ fun ExportStudioScreen(
                             }
                             Box(Modifier.weight(1f)) { CardSample(-1,false) { all = true } }
                         }
-                        FrameControls(mat, ::change)
+                        FrameControls(mat, ::change) { importTarget = PngTarget.BODY; picker.launch("image/png") }
+                        if (mat.kind == FrameKind.CAMERA_FLIP) importError?.let { Text(it, color = c.reject) }
                     }
                     1 -> {
                         Rail { Capsule("信息条", selected = mat.caption) { change(mat.copy(caption = !mat.caption)) } }
+                        Rail {
+                            listOf("经典","分栏","居中","极简").forEachIndexed { i, label ->
+                                Capsule(label,selected = mat.captionLayout.ordinal == i) {
+                                    change(mat.copy(caption = true, captionLayout = CaptionLayout.entries[i]))
+                                }
+                            }
+                        }
                         OutlinedTextField(mat.captionText,{ change(mat.copy(captionText = it.take(80))) },
                             label = { Text("主标题 / 机型") },enabled = mat.caption,singleLine = true)
                         OutlinedTextField(mat.subtitle,{ change(mat.copy(subtitle = it.take(80))) },
                             label = { Text("拍摄参数 / 地点日期") },enabled = mat.caption,singleLine = true)
                     }
                     2 -> {
+                        var position by remember { mutableStateOf(false) }
+                        if (position) StudioSheet({ position = false }) {
+                            Rail {
+                                Capsule("照片内", selected = !mat.outside) { change(mat.copy(outside = false)) }
+                                Capsule("边框外", selected = mat.outside) { change(mat.copy(outside = true)) }
+                            }
+                            val names = listOf("左上","上中","右上") + (if (mat.outside) emptyList() else listOf("左中","居中","右中")) +
+                                listOf("左下","下中","右下")
+                            names.chunked(3).forEachIndexed { row, labels ->
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+                                    labels.forEachIndexed { col, label ->
+                                        val slot = row*3 + col
+                                        Capsule(label,selected = slot == mat.watermarkSlot.coerceIn(names.indices)) {
+                                            change(mat.copy(watermarkSlot = slot,
+                                                watermark = if (mat.png == null) mat.watermark.ifBlank { "PikaFolio" } else ""))
+                                            position = false
+                                        }
+                                    }
+                                }
+                            }
+                            if (mat.outside) Text("边框不足时自动移到照片内")
+                        }
                         Rail {
                             Capsule("文字水印", selected = mat.watermark.isNotBlank()) {
                                 change(mat.copy(png = null,watermark = if (mat.watermark.isBlank()) "PikaFolio" else ""))
                             }
                             Capsule(if (mat.png == null) "导入 PNG" else "移除 PNG",selected = mat.png != null) {
-                                if (mat.png == null) { pickingMask = false; picker.launch("image/png") } else change(mat.copy(png = null))
+                                if (mat.png == null) { importTarget = PngTarget.WATERMARK; picker.launch("image/png") } else change(mat.copy(png = null))
                             }
-                            Capsule(if (mat.outside) "框外" else "照片内",selected = mat.outside) { change(mat.copy(outside = !mat.outside)) }
+                            Capsule(if (mat.outside) "框外方位" else "照片内方位",selected = mat.outside) { position = true }
                         }
                         importError?.let { Text(it,color = c.reject) }
-                        OutlinedTextField(mat.watermark, { change(mat.copy(png = null,watermark = it.take(40))) },
-                            label = { Text("英文或数字 · 自动反色") },singleLine = true)
+                        Rail {
+                            listOf("文字","胶片日期","胶囊","印章","日历").forEachIndexed { i, label ->
+                                Capsule(label, selected = mat.png == null && mat.watermarkStyle.ordinal == i) {
+                                    change(mat.copy(png = null, watermark = mat.watermark.ifBlank { "PikaFolio" },
+                                        watermarkStyle = WatermarkStyle.entries[i]))
+                                }
+                            }
+                        }
+                        if (mat.watermarkStyle in listOf(WatermarkStyle.FILM_DATE, WatermarkStyle.CALENDAR)) {
+                            Text("使用拍摄日期", color = c.secondary)
+                        } else {
+                            Rail {
+                                listOf("光影留白","胶片纪行","慢门时光").forEach { phrase ->
+                                    Capsule(phrase) { change(mat.copy(png = null,watermark = phrase)) }
+                                }
+                            }
+                            OutlinedTextField(mat.watermark, { change(mat.copy(png = null,watermark = it.take(40))) },
+                                label = { Text("文字 · 自动反色") },singleLine = true)
+                        }
                     }
                     3 -> Column {
                         CustomPresets(state,mat,::change)
@@ -222,12 +313,26 @@ fun ExportStudioScreen(
     }
     if (output) {
         if (collage && countIssue(kind,queue.size) != null) StudioSheet({ output = false }) { Text(countIssue(kind,queue.size).orEmpty()) }
-        else OutputSheet(queue,kind.takeIf { collage }, { overrides[it.uri] ?: global.value }, { output = false; tab = 2 }) { output = false }
+        else OutputSheet(queue,layers,kind.takeIf { collage }, { overrides[it.uri] ?: global.value }, { output = false; tab = 2 }) { output = false }
     }
 }
 
 @Composable
-private fun FrameControls(mat: Mat, change: (Mat) -> Unit) {
+private fun Adjustment(names: List<String>, values: List<Double>, ranges: List<ClosedFloatingPointRange<Float>>,
+                       change: (Int,Double) -> Unit) {
+    var axis by remember { mutableIntStateOf(0) }
+    Rail {
+        names.forEachIndexed { i, name -> Capsule(name, selected = i == axis) { axis = i } }
+    }
+    Row(Modifier.padding(horizontal = 14.dp),verticalAlignment = Alignment.CenterVertically) {
+        Slider(values[axis].toFloat(), { change(axis,it.toDouble()) },
+            Modifier.weight(1f).semantics { contentDescription = names[axis] }, valueRange = ranges[axis])
+        Text(if (axis == 3) "${values[axis].roundToInt()}°" else "${(values[axis]*100).roundToInt()}%",Modifier.width(54.dp))
+    }
+}
+
+@Composable
+private fun FrameControls(mat: Mat, change: (Mat) -> Unit, body: () -> Unit) {
     val c = Pika.current
     var adjusting by remember(mat.kind) { mutableStateOf(false) }
     val advanced = mat.kind in listOf(FrameKind.FILM_SCAN, FrameKind.CAMERA_FLIP,
@@ -244,14 +349,17 @@ private fun FrameControls(mat: Mat, change: (Mat) -> Unit) {
                             Capsule("120 (1:1)", selected = mat.film120) { change(mat.copy(film120 = true)) }
                         }
                         FrameKind.CAMERA_FLIP -> {
+                            Capsule(if (mat.bodyPng == null) "导入机身 PNG" else "恢复默认机身") {
+                                if (mat.bodyPng == null) body() else change(mat.copy(bodyPng = null))
+                            }
                             Capsule("相机机身", selected = !mat.phone) { change(mat.copy(phone = false)) }
                             Capsule("手机机身", selected = mat.phone) { change(mat.copy(phone = true)) }
                         }
                         FrameKind.FUJI_RECIPE -> FilmRecipe.entries.forEach {
                             Capsule(it.title, selected = mat.recipe == it) { change(mat.copy(recipe = it)) }
                         }
-                        FrameKind.JOURNEY -> listOf(1.0, 1.2, 1.5).forEach {
-                            Capsule("$it×", selected = mat.zoom == it) { change(mat.copy(zoom = it)) }
+                        FrameKind.JOURNEY -> {
+                            Capsule("复位窗景") { change(mat.copy(zoom = 1.0,panX = 0.0,panY = 0.0)) }
                         }
                         FrameKind.BRAND -> listOf(null, "Leica", "Fujifilm", "Hasselblad", "Sony", "Canon", "Nikon", "Apple").forEach {
                             Capsule(it ?: "自动识别", selected = mat.brand == it) { change(mat.copy(brand = it, caption = true)) }
@@ -271,10 +379,20 @@ private fun FrameControls(mat: Mat, change: (Mat) -> Unit) {
             if (advanced) Capsule("完成", selected = true) { adjusting = false }
         }
     }
+    if (mat.kind == FrameKind.JOURNEY && !adjusting) {
+        Adjustment(listOf("缩放","平移 X","平移 Y"), listOf(mat.zoom,mat.panX,mat.panY),
+            listOf(1f..2.3f,-1f..1f,-1f..1f)) { axis, value ->
+            change(when (axis) {
+                0 -> mat.copy(zoom = value)
+                1 -> mat.copy(panX = value)
+                else -> mat.copy(panY = value)
+            })
+        }
+    }
 }
 
 @Composable
-private fun Artwork(photos: List<Photo>, mat: Mat, layout: CollageKind?) {
+private fun Artwork(photos: List<Photo>, mat: Mat, layout: CollageKind?, layers: List<Layer>?) {
     val context = LocalContext.current
     if (!CoreBridge.linked || countIssue(layout,photos.size) != null) {
         Text(countIssue(layout,photos.size) ?: "缺少 Rust 核心",color = Pika.current.secondary)
@@ -282,12 +400,12 @@ private fun Artwork(photos: List<Photo>, mat: Mat, layout: CollageKind?) {
     }
     var bitmap by remember(photos,layout) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var failure by remember { mutableStateOf(false) }
-    LaunchedEffect(photos,mat,layout) {
+    LaunchedEffect(photos,mat,layout,layers) {
         delay(90)
         failure = false
         val token = ExportToken()
         try {
-            bitmap = CoreBridge.render(context,photos,mat,layout,1080,FileFormat.PNG,95,token,true)
+            bitmap = CoreBridge.render(context,photos,mat,layout,1080,FileFormat.PNG,95,token,true,layers = layers)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failure = true }
         finally { token.close() }
@@ -332,7 +450,7 @@ fun StudioSheet(dismiss: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun OutputSheet(queue: List<Photo>, layout: CollageKind?, mat: (Photo) -> Mat, editWatermark: () -> Unit, dismiss: () -> Unit) {
+private fun OutputSheet(queue: List<Photo>, layers: List<Layer>?, layout: CollageKind?, mat: (Photo) -> Mat, editWatermark: () -> Unit, dismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var edge by remember { mutableIntStateOf(2048) }
@@ -354,6 +472,7 @@ private fun OutputSheet(queue: List<Photo>, layout: CollageKind?, mat: (Photo) -
     val done = completed.size
     var token by remember { mutableStateOf<ExportToken?>(null) }
     var cancelled by remember { mutableStateOf(false) }
+    var template by remember { mutableStateOf("{name}-PikaFolio") }
     var status by remember { mutableStateOf("") }
     StudioSheet({ if (!running) dismiss() }) {
         Text("输出设置",fontSize = 21.sp)
@@ -394,7 +513,16 @@ private fun OutputSheet(queue: List<Photo>, layout: CollageKind?, mat: (Photo) -
                 Text("JPG 质量   ${quality.roundToInt()}", fontSize = 13.sp)
                 Slider(quality,{ quality=it },valueRange = 50f..100f)
             }
-            if (layout == null) Capsule("文字或 PNG 水印", onClick = editWatermark)
+            if (layout == null) {
+                OutlinedTextField(template, { template = it.take(256) }, singleLine = true,
+                    label = { Text("命名模板 · {name} {date} {index}") })
+                Rail {
+                    listOf("{name}-PikaFolio","{date}-{index}","{name}-{index}").forEach { pattern ->
+                        Capsule(pattern,selected = template == pattern) { template = pattern }
+                    }
+                }
+                Capsule("文字或 PNG 水印", onClick = editWatermark)
+            }
             Rail {
                 Capsule("sRGB",selected = !p3 && !adobe) { p3 = false; adobe = false }
                 Capsule("Display P3",selected = p3 && !adobe) { p3 = true; adobe = false }
@@ -405,9 +533,9 @@ private fun OutputSheet(queue: List<Photo>, layout: CollageKind?, mat: (Photo) -
         if (status.isNotEmpty()) Text(status)
         when {
             !CoreBridge.linked -> Text("缺少 Rust 动态库，请安装包含核心的构建。")
-            running -> Capsule("取消 · 已保存 $done / ${items.size}") { cancelled = true; token?.cancel() }
+            running -> Capsule("停止 · 已保存 $done / ${items.size}") { cancelled = true; token?.cancel() }
             done == items.size -> Capsule("完成",Modifier.fillMaxWidth(),primary = true,onClick = dismiss)
-            else -> Capsule(if (status.isEmpty()) "保存 ${items.size} 张副本" else "重试剩余照片",Modifier.fillMaxWidth(),primary = true) {
+            else -> Capsule(if (status.isEmpty()) "保存 ${items.size} 张副本" else "继续 / 重试未完成项",Modifier.fillMaxWidth(),primary = true) {
                 running = true
                 status = ""
                 cancelled = false
@@ -415,18 +543,19 @@ private fun OutputSheet(queue: List<Photo>, layout: CollageKind?, mat: (Photo) -
                     val active = ExportToken()
                     token = active
                     try {
-                        for (batch in items) {
+                        for ((index,batch) in items.withIndex()) {
                             val p = batch.first()
                             if (completed.containsKey(p.uri)) continue
                             if (cancelled) break
                             try {
-                                CoreBridge.render(context,batch,mat(p),layout,edge,format,quality.roundToInt(),active,false,p3,preserve,adobe,clip)
+                                CoreBridge.render(context,batch,mat(p),layout,edge,format,quality.roundToInt(),active,false,p3,preserve,adobe,clip,
+                                    layers,template,(index+1).toUInt())
                                 completed[p.uri] = true
                                 failures.remove(p.uri)
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) { failures[p.uri] = p.name + " · " + (e.message ?: "保存失败") }
                         }
-                        status = "已保存 ${completed.size} 张至 Pictures/PikaFolio" + if (cancelled) " · 已取消" else ""
+                        status = "已保存 ${completed.size} 张至 Pictures/PikaFolio" + if (cancelled) " · 已停止" else ""
                     } finally {
                         token = null
                         active.close()
@@ -438,6 +567,7 @@ private fun OutputSheet(queue: List<Photo>, layout: CollageKind?, mat: (Photo) -
         items.forEach { batch ->
             val p = batch.first()
             if (completed.containsKey(p.uri)) Text(if (layout == null) "已保存 · ${p.name}" else "拼图已保存")
+            if (cancelled && p.uri !in completed && p.uri !in failures) Text("待处理 · ${p.name}")
             failures[p.uri]?.let { Text(it, color = Pika.current.reject) }
         }
     }

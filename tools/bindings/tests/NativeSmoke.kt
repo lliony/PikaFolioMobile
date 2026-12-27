@@ -35,6 +35,7 @@ fun main(args: Array<String>) {
     check(groupBursts(listOf(BurstInput("a",1,hash,false,false),BurstInput("b",3,hash,true,false))).single().cover == "b")
     repeat(31) { db.recordQuickTransfer("send","local","$it.jpg",10uL,"success",null) }
     check(db.listQuickHistory().size == 30 && db.listQuickHistory().last().filename == "1.jpg")
+    check(db.diagnosticSummary().let { "发送 · 成功" in it && "local" !in it && ".jpg" !in it })
     db.clearQuickHistory()
     check(db.listQuickHistory().isEmpty())
     db.close()
@@ -51,6 +52,11 @@ fun main(args: Array<String>) {
     check(results.count { it.failure != null } == 1)
     val retry = exportBatch(jobs,dir.path,frame,opts,results,token)
     check(retry.single().id == "1" && retry.single().outputPath != null)
+    val style = FrameStyle("Leica",null,null,false,"2026-12-27",null,null,false,false,null,null,
+        1.4,0.5,-0.6,CaptionLayout.SPLIT,WatermarkStyle.FILM_DATE,WatermarkPosition.BORDER_TC)
+    val named = jobs.map { it.copy(style = style, filename = "山.png") }
+    val resumed = exportBatch(named,dir.path,frame,opts,results,token,"{name}-{date}-{index}").single()
+    check(File(checkNotNull(resumed.outputPath)).name == "山-20261227-002.png")
     val grid = CollageSpec(CollageKind.GRID,640u,12u,8u,0xffffffffu)
     val path = dir.resolve("grid.png")
     val plan = renderCollageToFile(sources,path.path,grid,FileFormat.PNG,92u,token)

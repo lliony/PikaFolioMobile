@@ -427,3 +427,61 @@ fn bursts_chain_and_split() {
     assert_eq!(groups[0].cover, "3");
     assert_eq!(groups[1].cover, "9");
 }
+
+#[uniffi::export]
+impl CatalogHandle {
+    pub fn diagnostic_summary(&self) -> Api<String> {
+        let db = self.lock()?;
+        let (photos, collections, tags) = db.diagnostic_counts()?;
+        let mut text=format!("PikaFolio Core {} · {} {}\n图库 {photos} 张 · 合集 {collections} · 标签 {tags}\n最近快传",pika_core_version(),std::env::consts::OS,std::env::consts::ARCH);
+        let history = db.list_quick_history()?;
+        if history.is_empty() {
+            text.push_str(" · 暂无");
+        }
+        for row in history.iter().take(3) {
+            let action = if row.direction == "send" {
+                "发送"
+            } else {
+                "接收"
+            };
+            let status = match row.status.as_str() {
+                "success" => "成功",
+                "failed" => "失败",
+                _ => "取消",
+            };
+            text.push_str(&format!("\n{action} · {status}"));
+        }
+        text.push_str("\n本次运行最近错误");
+        if let Ok(errors) = RECENT_ERRORS.lock() {
+            if errors.is_empty() {
+                text.push_str(" · 暂无");
+            }
+            for error in errors.iter().rev() {
+                text.push_str(&format!("\n{error}"));
+            }
+        }
+        Ok(text)
+    }
+}
+#[test]
+fn diagnostics_omit_sensitive_values() {
+    let db = CatalogHandle::new(":memory:".into()).unwrap();
+    let secret = "token=abc PIN 1244 /private/foo C:\\Users\\bar";
+    db.record_quick_transfer(
+        "send".into(),
+        secret.into(),
+        secret.into(),
+        1,
+        "failed".into(),
+        Some(secret.into()),
+    )
+    .unwrap();
+    record_error(&d::PikaError::Decode(secret.into()));
+    let report = db.diagnostic_summary().unwrap();
+    assert!(
+        report.contains("发送 · 失败") && report.contains("解码失败") && report.contains("图库 0")
+    );
+    for field in secret.split_whitespace() {
+        assert!(!report.contains(field));
+    }
+}

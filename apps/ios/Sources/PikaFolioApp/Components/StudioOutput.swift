@@ -65,6 +65,7 @@ struct StudioOutput: View {
     @State private var files: [URL] = []
     @State private var directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     @State private var edge: UInt32 = 2048
+    @State private var template = "{name}-PikaFolio"
     @State private var completed: Set<String> = []
     @State private var failures: [String:String] = [:]
     @State private var active: ExportToken?
@@ -75,44 +76,59 @@ struct StudioOutput: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("输出设置 · \(jobs.count) 张作品").font(.headline)
-            Group {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        Button("小红书 · 2048px · P3") { edge = 2048; p3 = true; adobe = false }
-                        Button("微信 · 2560px · sRGB") { edge = 2560; p3 = false; adobe = false }
-                        if jobs.first?.layout == nil {
-                            Button("原画归档 · 原尺寸 · P3") { edge = 0; p3 = true; adobe = false }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Group {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack {
+                                Button("小红书 · 2048px · P3") { edge = 2048; p3 = true; adobe = false }
+                                Button("微信 · 2560px · sRGB") { edge = 2560; p3 = false; adobe = false }
+                                if jobs.first?.layout == nil {
+                                    Button("原画归档 · 原尺寸 · P3") { edge = 0; p3 = true; adobe = false }
+                                }
+                            }.buttonStyle(.bordered).buttonBorderShape(.capsule).font(.caption)
                         }
-                    }.buttonStyle(.bordered).buttonBorderShape(.capsule).font(.caption)
-                }
-                Picker("格式", selection: $format) {
-                    Text("JPG 92%").tag(FileFormat.jpg)
-                    Text("PNG").tag(FileFormat.png)
-                    if jobs.first?.layout == nil { Text("WebP").tag(FileFormat.webp) }
-                    if jobs.allSatisfy(\.isClean) { Text("16-bit TIFF").tag(FileFormat.tiff16) }
-                }
-                if format == .tiff16 { Toggle("Adobe RGB", isOn: $adobe) }
-                if !adobe { Picker("色彩空间", selection: $p3) {
-                    Text("sRGB").tag(false)
-                    Text("Display P3").tag(true)
-                } }
-                if jobs.first?.layout == nil && format != .tiff16 {
-                    Toggle("保留 EXIF（可能含位置）", isOn: $preserve)
-                }
-                if jobs.count == 1 && jobs.first?.layout == nil && format == .jpg {
-                    Button(video == nil ? "为实况照片选择配对视频" : "移除配对视频") {
-                        if video == nil { pickVideo = true } else { video = nil }
+                        if jobs.first?.layout == nil {
+                            Text("命名模板 · 原名、拍摄日期、序号").font(.caption).foregroundStyle(palette.textSub)
+                            TextField("命名模板 · {name} {date} {index}", text: $template).textFieldStyle(.roundedBorder)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack {
+                                    ForEach(["{name}-PikaFolio", "{date}-{index}", "{name}-{index}"], id: \.self) { pattern in
+                                        Button(pattern) { template = pattern }
+                                    }
+                                }.buttonStyle(.bordered).buttonBorderShape(.capsule).font(.caption)
+                            }
+                        }
+                        Picker("格式", selection: $format) {
+                            Text("JPG 92%").tag(FileFormat.jpg)
+                            Text("PNG").tag(FileFormat.png)
+                            if jobs.first?.layout == nil { Text("WebP").tag(FileFormat.webp) }
+                            if jobs.allSatisfy(\.isClean) { Text("16-bit TIFF").tag(FileFormat.tiff16) }
+                        }
+                        if format == .tiff16 { Toggle("Adobe RGB", isOn: $adobe) }
+                        if !adobe { Picker("色彩空间", selection: $p3) {
+                            Text("sRGB").tag(false)
+                            Text("Display P3").tag(true)
+                        } }
+                        if jobs.first?.layout == nil && format != .tiff16 {
+                            Toggle("保留 EXIF（可能含位置）", isOn: $preserve)
+                        }
+                        if jobs.count == 1 && jobs.first?.layout == nil && format == .jpg {
+                            Button(video == nil ? "为实况照片选择配对视频" : "移除配对视频") {
+                                if video == nil { pickVideo = true } else { video = nil }
+                            }
+                        }
+                        Picker("长边（像素）", selection: $edge) {
+                            if jobs.first?.layout == nil { Text("原尺寸").tag(UInt32(0)) }
+                            ForEach([UInt32(1080),2048,2560,4096], id: \.self) { value in Text(String(value)).tag(value) }
+                        }
+                    }.pickerStyle(.segmented).disabled(active != nil || !completed.isEmpty)
+                    if jobs.first?.layout == nil && active == nil && completed.isEmpty {
+                        Button("文字或 PNG 水印", action: editWatermark).buttonStyle(.bordered).buttonBorderShape(.capsule)
                     }
+                    Text(fileOutput ? "生成后请分享或存储到文件" : (preserve && jobs.first?.layout == nil ? "保留可用拍摄信息" : "新副本不保留 EXIF")).font(.caption).foregroundStyle(palette.textSub)
                 }
-                Picker("长边（像素）", selection: $edge) {
-                    if jobs.first?.layout == nil { Text("原尺寸").tag(UInt32(0)) }
-                    ForEach([UInt32(1080),2048,2560,4096], id: \.self) { value in Text(String(value)).tag(value) }
-                }
-            }.pickerStyle(.segmented).disabled(active != nil || !completed.isEmpty)
-            if jobs.first?.layout == nil && active == nil && completed.isEmpty {
-                Button("文字或 PNG 水印", action: editWatermark).buttonStyle(.bordered).buttonBorderShape(.capsule)
             }
-            Text(fileOutput ? "生成后请分享或存储到文件" : (preserve && jobs.first?.layout == nil ? "保留可用拍摄信息" : "新副本不保留 EXIF")).font(.caption).foregroundStyle(palette.textSub)
             ProgressView(value: Double(completed.count), total: Double(max(1,jobs.count)))
             ScrollView {
                 ForEach(jobs) { job in
@@ -124,13 +140,14 @@ struct StudioOutput: View {
                     }.font(.caption)
                 }
             }
+            .frame(maxHeight: 100)
             if !files.isEmpty { ShareLink(items: files) { Label("分享或存储到文件", systemImage: "square.and.arrow.up") } }
             if let active {
-                Button("取消导出") { cancelled = true; active.cancel(); operation?.cancel() }
+                Button(cancelled ? "正在停止…" : "停止") { cancelled = true; active.cancel(); operation?.cancel() }
             } else if completed.count == jobs.count {
                 Button(fileOutput ? "关闭" : "已保存至系统相册 · 完成") { dismiss() }
             } else {
-                PikaPrimaryPillButton(title: failures.isEmpty && !cancelled ? "开始导出" : "重试未保存项",
+                PikaPrimaryPillButton(title: failures.isEmpty && !cancelled ? "开始导出" : "继续 / 重试未完成项",
                                       systemImage: "square.and.arrow.up", palette: palette) {
                     let token = ExportToken()
                     active = token
@@ -156,7 +173,11 @@ struct StudioOutput: View {
             for job in jobs where !completed.contains(job.id) { failures[job.id] = "请在设置中授权添加照片" }
             return
         }
-        for job in jobs where !completed.contains(job.id) {
+        for (index, original) in jobs.enumerated() where !completed.contains(original.id) {
+            var configured = original
+            configured.nameTemplate = template
+            configured.sequence = UInt32(index + 1)
+            let job = configured
             if cancelled { return }
             do {
                 if fileOutput {
@@ -172,7 +193,7 @@ struct StudioOutput: View {
                 }
                 completed.insert(job.id)
                 failures.removeValue(forKey: job.id)
-            } catch { failures[job.id] = cancelled ? "已取消" : error.localizedDescription }
+            } catch { failures[job.id] = cancelled ? "已停止" : error.localizedDescription }
         }
     }
 }

@@ -180,6 +180,8 @@ struct GalleryTools: View {
 }
 
 struct SettingsView: View {
+    @State private var report = ""
+    @State private var copied = false
     @Bindable var store: PikaStore
     @State private var feedback = ""
     @Environment(\.dismiss) private var dismiss
@@ -202,6 +204,23 @@ struct SettingsView: View {
                     }
                     if !feedback.isEmpty { Text(feedback).font(.caption) }
                 }
+                Section {
+                    DisclosureGroup("运行诊断与日志") {
+                        Text(report).font(.footnote.monospaced()).textSelection(.enabled)
+                            .onAppear {
+                                copied = false
+                                report = (try? store.catalog?.diagnosticSummary()) ?? "图库暂不可用"
+                            }
+                        #if os(iOS)
+                        Button(copied ? "已复制到本机" : "复制诊断摘要") {
+                            UIPasteboard.general.setItems([["public.utf8-plain-text": report]], options: [.localOnly: true])
+                            copied = true
+                        }
+                        #else
+                        ShareLink(item: report)
+                        #endif
+                    }
+                } footer: { Text("仅在本机生成，已移除路径、凭据和文件名。") }
                 Section("隐私") {
                     Text("照片在本机处理。系统相册可能从 iCloud 下载原图。仅在主动快传时发送所选文件。")
                     Text("导出时关闭「保留 EXIF」可移除拍摄信息与位置，画面中的信息条需单独关闭。")

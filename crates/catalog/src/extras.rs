@@ -156,3 +156,9 @@ impl Catalog {
         Ok(())
     }
 }
+
+impl Catalog {
+    pub fn diagnostic_counts(&self) -> Result<(u64, u64, u64)> {
+        self.0.query_row("SELECT (SELECT count(*) FROM assets),(SELECT count(*) FROM collections),(SELECT count(*) FROM tags)",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).map_err(db)
+    }
+}

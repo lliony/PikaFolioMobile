@@ -1,5 +1,5 @@
-use crate::typography::{font, label, logo};
-use image::{imageops, DynamicImage, Rgba, RgbaImage};
+use crate::typography::{aligned_label, font, logo, Fonts};
+use image::{imageops, DynamicImage, Pixel, Rgba, RgbaImage};
 use pika_domain::*;
 
 pub fn apply_edit(src: DynamicImage, edit: &EditState) -> Result<DynamicImage> {
@@ -125,7 +125,12 @@ pub fn render_collage(
 pub(super) fn decorate(img: &mut RgbaImage, s: &BorderSpec, p: &RenderPlan) -> Result<()> {
     let font = font(s.style.font_path.as_deref())?;
     if let Some(mut area) = p.caption {
-        if s.kind == BorderType::Brand {
+        if s.kind == BorderType::Brand
+            && !matches!(
+                s.style.caption_layout,
+                Some(CaptionLayout::Minimal | CaptionLayout::Centered)
+            )
+        {
             let inset = logo(
                 img,
                 s.style.brand.as_deref().unwrap_or(&s.caption.text),
@@ -141,71 +146,252 @@ pub(super) fn decorate(img: &mut RgbaImage, s: &BorderSpec, p: &RenderPlan) -> R
                 }
             }
         }
-        let lines: Vec<_> = s.caption.text.lines().take(2).collect();
-        for (i, line) in lines.iter().enumerate() {
-            let h = area.h / lines.len() as u32;
-            label(
-                img,
-                &font,
-                line,
-                PixelRect {
-                    y: area.y + i as u32 * h,
+        let (title, detail) = s
+            .caption
+            .text
+            .split_once('\n')
+            .unwrap_or((&s.caption.text, ""));
+        let detail = detail.lines().next().unwrap_or_default();
+        let mut draw = |text: &str, a: PixelRect, align: f32| {
+            aligned_label(img, &font, text, a, 255, align, None)
+        };
+        let half = area.w / 2;
+        let row = area.h / 2;
+        match s.style.caption_layout.unwrap_or(CaptionLayout::Centered) {
+            CaptionLayout::Classic => {
+                let brand = s.style.brand.as_deref().unwrap_or("");
+                let model = if !brand.is_empty()
+                    && !title.to_lowercase().contains(&brand.to_lowercase())
+                    && area.x == p.photo.x
+                {
+                    format!("{brand}  {title}")
+                } else {
+                    title.into()
+                };
+                let h = area.h * 2 / 3;
+                let a = PixelRect {
+                    w: half.saturating_sub(area.w / 50),
+                    y: area.y + (area.h - h) / 2,
                     h,
                     ..area
+                };
+                draw(&model, a, 0.);
+                draw(
+                    detail,
+                    PixelRect {
+                        x: area.x + area.w - a.w,
+                        ..a
+                    },
+                    1.,
+                );
+            }
+            CaptionLayout::Split => {
+                for (i, line) in [title, detail].iter().enumerate() {
+                    let (left, right) = line
+                        .split_once("  ")
+                        .or_else(|| line.split_once(' '))
+                        .unwrap_or((line, ""));
+                    let a = PixelRect {
+                        w: half,
+                        h: row,
+                        y: area.y + row * i as u32,
+                        ..area
+                    };
+                    draw(left, a, 0.);
+                    draw(
+                        right.trim(),
+                        PixelRect {
+                            x: area.x + half,
+                            ..a
+                        },
+                        1.,
+                    );
+                }
+            }
+            CaptionLayout::Centered => {
+                if detail.is_empty() {
+                    draw(title, area, 0.5)
+                } else {
+                    draw(title, PixelRect { h: row, ..area }, 0.5);
+                    draw(
+                        detail,
+                        PixelRect {
+                            h: row,
+                            y: area.y + row,
+                            ..area
+                        },
+                        0.5,
+                    );
+                }
+            }
+            CaptionLayout::Minimal => draw(
+                if detail.is_empty() { title } else { detail },
+                PixelRect {
+                    h: row,
+                    y: area.y + row / 2,
+                    ..area
                 },
-                255,
-                false,
-            );
+                0.5,
+            ),
         }
     }
+    watermark(img, &font, s, p)
+}
+
+fn watermark(img: &mut RgbaImage, font: &Fonts<'_>, s: &BorderSpec, p: &RenderPlan) -> Result<()> {
+    use WatermarkPosition::*;
+    use WatermarkStyle::*;
     let m = &s.watermark;
-    if m.text.is_empty() && s.style.watermark_png.is_none() {
+    let style = s.style.watermark_style.unwrap_or(Text);
+    if m.text.is_empty() && s.style.watermark_png.is_none() && !matches!(style, FilmDate | Calendar)
+    {
         return Ok(());
     }
+    let pos = s
+        .style
+        .watermark_position
+        .unwrap_or(match (m.outside, s.style.watermark_left) {
+            (true, true) => BorderBl,
+            (true, false) => BorderBr,
+            (false, true) => Bl,
+            _ => Br,
+        });
+    let column = match pos {
+        Tl | Ml | Bl | BorderTl | BorderBl => 0,
+        Tc | Mc | Bc | BorderTc | BorderBc => 1,
+        _ => 2,
+    };
+    let row = match pos {
+        Tl | Tc | Tr | BorderTl | BorderTc | BorderTr => 0,
+        Ml | Mc | Mr => 1,
+        _ => 2,
+    };
     let r = p.photo;
     let bottom = p.caption.map_or(r.y + r.h, |a| a.y + a.h);
-    let outside = m.outside && p.canvas_height - bottom >= 8;
-    // 内侧水印避开圆角切掉的照片区域。
-    let pad = r.w.min(r.h)
+    let band = match pos {
+        BorderTl | BorderTc | BorderTr if r.y >= 8 => Some((0, r.y)),
+        BorderBl | BorderBc | BorderBr if p.canvas_height.saturating_sub(bottom) >= 8 => {
+            Some((bottom, p.canvas_height - bottom))
+        }
+        _ => None,
+    };
+    let short = r.w.min(r.h);
+    let pad = short
         / match s.kind {
-            BorderType::Journey if !outside => 11,
-            BorderType::CameraFlip if !outside && s.style.phone => 22,
+            BorderType::Journey if band.is_none() => 11,
+            BorderType::CameraFlip if band.is_none() && s.style.phone => 22,
             _ => 40,
         };
-    let end = if outside {
-        p.canvas_height
-    } else {
-        p.caption.map_or(r.y + r.h, |a| a.y).saturating_sub(pad)
-    };
-    let h = if outside {
-        end - bottom
-    } else {
-        end.saturating_sub(r.y)
+    let (top, available) = band.unwrap_or_else(|| {
+        (
+            r.y + pad,
+            p.caption
+                .map_or(r.y + r.h, |a| a.y)
+                .saturating_sub(r.y + 2 * pad),
+        )
+    });
+    let h = available.min((short / if style == Text { 22 } else { 15 }).max(10));
+    let width = r.w.saturating_sub(2 * pad);
+    if h < 2 || width < 2 {
+        return Ok(());
     }
-    .min((r.w.min(r.h) / 22).max(10));
-    let w = r.w.saturating_sub(2 * pad);
-    let a = PixelRect {
-        x: r.x + pad,
-        y: if outside {
-            bottom + (end - bottom - h) / 2
-        } else {
-            end - h
-        },
-        w,
-        h,
+    let x = |w| r.x + pad + (width - w) * column / 2;
+    let y = if band.is_some() {
+        top + (available - h) / 2
+    } else {
+        top + (available - h) * row / 2
     };
     if let Some(path) = &s.style.watermark_png {
         let mark =
-            crate::load_png(path)?.resize((w / 4).max(1), h.max(1), imageops::FilterType::Lanczos3);
-        let x = if s.style.watermark_left {
-            a.x
-        } else {
-            a.x + w.saturating_sub(mark.width())
-        };
-        imageops::overlay(img, &mark, x.into(), a.y.into());
-    } else {
-        label(img, &font, &m.text, a, m.opacity, true);
+            crate::load_png(path)?.resize((width / 4).max(1), h, imageops::FilterType::Lanczos3);
+        imageops::overlay(
+            img,
+            &mark,
+            x(mark.width()).into(),
+            (y + (h - mark.height()) / 2).into(),
+        );
+        return Ok(());
     }
+    let mut text = m.text.clone();
+    if matches!(style, FilmDate | Calendar) {
+        let mut date: String = s
+            .style
+            .date
+            .as_deref()
+            .unwrap_or_default()
+            .chars()
+            .filter(char::is_ascii_digit)
+            .take(8)
+            .collect();
+        if date.len() != 8 {
+            date = today_utc()
+        }
+        text = if style == FilmDate {
+            format!("'{} {} {}", &date[2..4], &date[4..6], &date[6..])
+        } else {
+            format!("{} / {}", &date[4..6], &date[6..])
+        };
+    }
+    let boxed = matches!(style, Pill | Stamp | Calendar);
+    let w = if boxed {
+        width.min(
+            h * (text
+                .chars()
+                .take(128)
+                .map(|c| if c.is_ascii() { 4 } else { 6 })
+                .sum::<u32>()
+                + 10)
+                / 10,
+        )
+    } else {
+        width
+    };
+    let mut area = PixelRect { x: x(w), y, w, h };
+    if boxed {
+        let radius = h.min(w) / 2;
+        let stroke = (h / 18).max(1);
+        for dy in 0..h {
+            for dx in 0..w {
+                let edge = dx.min(w - 1 - dx);
+                let vertical = dy.min(h - 1 - dy);
+                let color = match style {
+                    Pill if radius.saturating_sub(edge).pow(2)
+                        + radius.saturating_sub(vertical).pow(2)
+                        <= radius * radius =>
+                    {
+                        [10, 10, 10, 165]
+                    }
+                    Stamp if edge.min(vertical) < stroke => [210, 46, 38, 245],
+                    Calendar if dy < stroke * 3 => [219, 71, 52, 255],
+                    Calendar => [255, 255, 255, 238],
+                    _ => continue,
+                };
+                img.get_pixel_mut(area.x + dx, y + dy).blend(&Rgba(color));
+            }
+        }
+        let inset = (h / 4).min(w / 4);
+        area = PixelRect {
+            x: area.x + inset,
+            y: y + h / 5,
+            w: w - 2 * inset,
+            h: h - h / 5 * 2,
+        };
+    }
+    let ink = match style {
+        FilmDate => Some([255, 105, 36]),
+        Stamp => Some([211, 43, 33]),
+        Pill => Some([255; 3]),
+        _ => None,
+    };
+    aligned_label(
+        img,
+        font,
+        &text,
+        area,
+        m.opacity,
+        if boxed { 0.5 } else { column as f32 / 2. },
+        ink,
+    );
     Ok(())
 }
 
@@ -261,6 +447,94 @@ mod tests {
                 }
             }
             assert!(count > 20);
+        }
+    }
+}
+
+#[cfg(test)]
+mod studio_tests {
+    use super::*;
+    use std::collections::HashSet;
+    fn render(s: &BorderSpec) -> RgbaImage {
+        crate::render_border(
+            DynamicImage::ImageRgba8(RgbaImage::from_pixel(420, 300, Rgba(s.color_rgba))),
+            s,
+            0,
+        )
+        .unwrap()
+        .0
+    }
+    #[test]
+    fn four_layouts_invert_ink() {
+        use CaptionLayout::*;
+        for tone in [0, 255] {
+            let mut images = HashSet::new();
+            for layout in [Classic, Split, Centered, Minimal] {
+                let mut s = BorderSpec {
+                    kind: BorderType::Solid,
+                    color_rgba: [tone, tone, tone, 255],
+                    ..Default::default()
+                };
+                s.caption.enabled = true;
+                s.caption.text = "Leica M11  Lens\n35mm  ISO 200".into();
+                s.style.caption_layout = Some(layout);
+                let img = render(&s);
+                assert!(img.pixels().filter(|p| p[0].abs_diff(tone) > 170).count() > 20);
+                assert!(images.insert(img.into_raw()));
+            }
+        }
+    }
+    #[test]
+    fn five_styles_and_date() {
+        use WatermarkStyle::*;
+        let mut s = BorderSpec::default();
+        s.watermark.text = "Pika".into();
+        s.watermark.opacity = 255;
+        s.style.date = Some("2026-12-27".into());
+        let mut images = HashSet::new();
+        for style in [Text, FilmDate, Pill, Stamp, Calendar] {
+            s.style.watermark_style = Some(style);
+            let img = render(&s);
+            assert!(img.pixels().any(|p| p[1] < 150));
+            if style == FilmDate {
+                assert!(img.pixels().any(|p| p[0] == 255 && p[2] < 70));
+                s.style.date = Some("2026-12-28".into());
+                assert_ne!(render(&s).as_raw(), img.as_raw());
+            }
+            assert!(images.insert(img.into_raw()));
+        }
+    }
+    #[test]
+    fn nine_inner_six_outer_and_fallback() {
+        use WatermarkPosition::*;
+        let mut s = BorderSpec::default();
+        s.watermark.text = "Test".into();
+        s.watermark.opacity = 255;
+        for (i, pos) in [
+            Tl, Tc, Tr, Ml, Mc, Mr, Bl, Bc, Br, BorderTl, BorderTc, BorderTr, BorderBl, BorderBc,
+            BorderBr,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.kind = BorderType::Solid;
+            s.style.watermark_position = Some(pos);
+            let img = render(&s);
+            let mut pixels = 0;
+            for (x, y, p) in img.enumerate_pixels().filter(|(_, _, p)| p[0] < 200) {
+                assert_eq!((x * 3 / img.width()) as usize, i % 3);
+                assert_eq!(!(24..324).contains(&y), i >= 9);
+                assert_eq!((y * 3 / img.height()) as usize, [0, 1, 2, 0, 2][i / 3]);
+                assert_eq!(p[0], p[1]);
+                pixels += 1;
+            }
+            assert!(pixels > 10);
+            if i >= 9 {
+                s.kind = BorderType::None;
+                let fallback = render(&s);
+                s.style.watermark_position = Some([Tl, Tc, Tr, Bl, Bc, Br][i - 9]);
+                assert_eq!(fallback.as_raw(), render(&s).as_raw());
+            }
         }
     }
 }

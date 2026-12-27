@@ -38,6 +38,10 @@ pub struct FrameJob {
     pub outside: bool,
     #[uniffi(default=None)]
     pub style: Option<FrameStyle>,
+    #[uniffi(default=None)]
+    pub filename: Option<String>,
+    #[uniffi(default=None)]
+    pub sequence: Option<u32>,
 }
 #[derive(Clone, uniffi::Record)]
 pub struct OutputSpec {
@@ -80,7 +84,7 @@ pub struct ExportResult {
     pub output_path: Option<String>,
     pub failure: Option<String>,
 }
-#[uniffi::export]
+#[uniffi::export(default(name_template = None))]
 pub fn export_batch(
     jobs: Vec<FrameJob>,
     directory: String,
@@ -88,6 +92,7 @@ pub fn export_batch(
     output: OutputSpec,
     previous: Option<Vec<ExportResult>>,
     token: Arc<ExportToken>,
+    name_template: Option<String>,
 ) -> Result<Vec<ExportResult>, CoreError> {
     if matches!(output.format, FileFormat::Tiff16)
         && jobs.iter().any(|j| {
@@ -95,7 +100,13 @@ pub fn export_batch(
             !matches!(f.kind, FrameKind::None)
                 || f.caption_enabled
                 || !j.watermark.is_empty()
-                || j.style.as_ref().is_some_and(|s| s.watermark_png.is_some())
+                || j.style.as_ref().is_some_and(|s| {
+                    s.watermark_png.is_some()
+                        || matches!(
+                            s.watermark_style,
+                            Some(WatermarkStyle::FilmDate | WatermarkStyle::Calendar)
+                        )
+                })
         })
     {
         return Err(d::PikaError::Unsupported("16-bit TIFF 仅供无框、无信息条和水印的净图").into());
@@ -106,12 +117,13 @@ pub fn export_batch(
     }
     let items: Vec<_> = jobs
         .into_iter()
-        .filter(|j| {
+        .enumerate()
+        .filter(|(_, j)| {
             previous
                 .as_ref()
                 .is_none_or(|rows| rows.iter().any(|r| r.id == j.id && r.failure.is_some()))
         })
-        .map(|j| {
+        .map(|(index, j)| {
             let mut frame: d::BorderSpec = j.frame.unwrap_or_else(|| global.clone()).into();
             frame.caption.text = j.caption;
             frame.style = j.style.map(Into::into).unwrap_or_default();
@@ -122,6 +134,8 @@ pub fn export_batch(
             };
             ex::BatchItem {
                 id: j.id,
+                filename: j.filename,
+                sequence: Some(j.sequence.unwrap_or(index as u32 + 1)),
                 source: j.source.into(),
                 frame: Some(frame),
             }
@@ -134,12 +148,16 @@ pub fn export_batch(
         &output.into(),
         &token.0,
         None,
+        name_template,
     )
     .into_iter()
     .map(|r| {
         let (output_path, failure) = match r.result {
             Ok(p) => (Some(p.to_string_lossy().into_owned()), None),
-            Err(e) => (None, Some(e.to_string())),
+            Err(e) => {
+                super::record_error(&e);
+                (None, Some(e.to_string()))
+            }
         };
         ExportResult {
             id: r.id,
@@ -246,6 +264,81 @@ pub fn render_collage_to_file(
     )?
     .into())
 }
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum CaptionLayout {
+    Classic,
+    Split,
+    Centered,
+    Minimal,
+}
+impl From<CaptionLayout> for d::CaptionLayout {
+    fn from(value: CaptionLayout) -> Self {
+        match value {
+            CaptionLayout::Classic => Self::Classic,
+            CaptionLayout::Split => Self::Split,
+            CaptionLayout::Centered => Self::Centered,
+            CaptionLayout::Minimal => Self::Minimal,
+        }
+    }
+}
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum WatermarkStyle {
+    Text,
+    FilmDate,
+    Pill,
+    Stamp,
+    Calendar,
+}
+impl From<WatermarkStyle> for d::WatermarkStyle {
+    fn from(value: WatermarkStyle) -> Self {
+        match value {
+            WatermarkStyle::Text => Self::Text,
+            WatermarkStyle::FilmDate => Self::FilmDate,
+            WatermarkStyle::Pill => Self::Pill,
+            WatermarkStyle::Stamp => Self::Stamp,
+            WatermarkStyle::Calendar => Self::Calendar,
+        }
+    }
+}
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum WatermarkPosition {
+    Tl,
+    Tc,
+    Tr,
+    Ml,
+    Mc,
+    Mr,
+    Bl,
+    Bc,
+    Br,
+    BorderTl,
+    BorderTc,
+    BorderTr,
+    BorderBl,
+    BorderBc,
+    BorderBr,
+}
+impl From<WatermarkPosition> for d::WatermarkPosition {
+    fn from(value: WatermarkPosition) -> Self {
+        match value {
+            WatermarkPosition::Tl => Self::Tl,
+            WatermarkPosition::Tc => Self::Tc,
+            WatermarkPosition::Tr => Self::Tr,
+            WatermarkPosition::Ml => Self::Ml,
+            WatermarkPosition::Mc => Self::Mc,
+            WatermarkPosition::Mr => Self::Mr,
+            WatermarkPosition::Bl => Self::Bl,
+            WatermarkPosition::Bc => Self::Bc,
+            WatermarkPosition::Br => Self::Br,
+            WatermarkPosition::BorderTl => Self::BorderTl,
+            WatermarkPosition::BorderTc => Self::BorderTc,
+            WatermarkPosition::BorderTr => Self::BorderTr,
+            WatermarkPosition::BorderBl => Self::BorderBl,
+            WatermarkPosition::BorderBc => Self::BorderBc,
+            WatermarkPosition::BorderBr => Self::BorderBr,
+        }
+    }
+}
 #[derive(Clone, uniffi::Record)]
 pub struct FrameStyle {
     pub brand: Option<String>,
@@ -262,6 +355,12 @@ pub struct FrameStyle {
     pub zoom: Option<f64>,
     pub pan_x: f64,
     pub pan_y: f64,
+    #[uniffi(default=None)]
+    pub caption_layout: Option<CaptionLayout>,
+    #[uniffi(default=None)]
+    pub watermark_style: Option<WatermarkStyle>,
+    #[uniffi(default=None)]
+    pub watermark_position: Option<WatermarkPosition>,
 }
 impl From<FrameStyle> for d::FrameStyle {
     fn from(v: FrameStyle) -> Self {
@@ -280,6 +379,9 @@ impl From<FrameStyle> for d::FrameStyle {
             zoom: v.zoom,
             pan_x: v.pan_x,
             pan_y: v.pan_y,
+            caption_layout: v.caption_layout.map(Into::into),
+            watermark_style: v.watermark_style.map(Into::into),
+            watermark_position: v.watermark_position.map(Into::into),
         }
     }
 }
@@ -299,6 +401,11 @@ impl From<Layer> for d::Layer {
             degrees: v.degrees,
         }
     }
+}
+#[uniffi::export]
+pub fn validate_body_png(path: String) -> Result<(), CoreError> {
+    pika_render::load_body_png(&path)?;
+    Ok(())
 }
 #[uniffi::export]
 pub fn validate_watermark(path: String) -> Result<(), CoreError> {
