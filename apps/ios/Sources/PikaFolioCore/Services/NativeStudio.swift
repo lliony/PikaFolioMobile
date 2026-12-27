@@ -1,0 +1,130 @@
+import Foundation
+import PikaNative
+
+public enum StudioIssue: LocalizedError {
+    case missing, render(String)
+    public var errorDescription: String? {
+        switch self {
+
+        case .missing: "原图不可用，请重新选择照片"
+        case let .render(message): message
+        }
+    }
+}
+
+extension PhotoAsset {
+    public var fileURL: URL? {
+        if let localIdentifier {
+            return URL.applicationSupportDirectory.appending(path: "PikaPhotos").appending(path: localIdentifier)
+        }
+        guard let name = ["p1":"kyoto", "p2":"alpine", "p3":"arch", "p4":"coast"][id] else { return nil }
+        return Bundle.module.url(forResource: "photo-" + name, withExtension: "jpg")
+    }
+
+    var nativeEdits: AssetEdits {
+        AssetEdits(rotationDeg: UInt16(clamping: rotationDeg),
+                   crop: .init(x: crop.x, y: crop.y, w: crop.w, h: crop.h),
+                   rating: UInt8(clamping: rating), flag: Int8(flag.rawValue),
+                   queued: queuedForExport, exifOriented: exifOriented)
+    }
+
+    mutating func restore(_ edit: AssetEdits) {
+        rotationDeg = Int(edit.rotationDeg)
+        crop = .init(x: edit.crop.x, y: edit.crop.y, w: edit.crop.w, h: edit.crop.h)
+        rating = Int(edit.rating)
+        flag = AssetFlag(rawValue: Int(edit.flag)) ?? .none
+        queuedForExport = edit.queued
+        exifOriented = edit.exifOriented
+    }
+
+    public func job(_ spec: BorderSpec) throws -> FrameJob {
+        guard let url = fileURL else { throw StudioIssue.missing }
+        let caption = spec.captionText.isEmpty ?
+            "\(exif.camera)  \(exif.lens)\n\(exif.focalLength)  \(exif.aperture)  \(exif.shutter)  \(exif.iso)" : spec.captionText
+        return FrameJob(id: id, source: PhotoSource(path: url.path, edits: nativeEdits),
+                        frame: try spec.frame(), caption: caption,
+                        watermark: spec.showWatermark ? spec.watermarkText : "", outside: spec.outside,
+                        style: FrameStyle(brand: exif.camera, fontPath: nil,
+                                          watermarkPng: spec.showWatermark ? spec.watermarkFile.map {
+                                              URL.applicationSupportDirectory.appending(path: $0).path
+                                          } : nil, watermarkLeft: false, date: dateDay, recipe: nil,
+                                          parameters: nil, film120: false, phone: false, bodyPng: nil,
+                                          maskPng: nil, zoom: nil, panX: 0, panY: 0))
+    }
+}
+
+extension BorderSpec {
+    public func frame() throws -> FrameSpec {
+        let kind: FrameKind
+        switch type {
+        case .brand: kind = .brand
+        case .none: kind = .none
+        case .solid: kind = .solid
+        case .film: kind = .film
+        case .poster: kind = .poster
+        case .polaroid: kind = .polaroid
+        case .floating: kind = .floating
+        case .torn: kind = .torn
+        case .filmScan: kind = .filmScan
+        case .travel: kind = .travel
+        case .journey: kind = .journey
+        case .cameraFlip: kind = .cameraFlip
+        case .fujiRecipe: kind = .fujiRecipe
+        case .popout: kind = .popout
+        }
+        return FrameSpec(kind: kind, widthPercent: marginMm / 3, rgba: kind == .film ? 0x191919ff : 0xffffffff,
+                         bottomRatio: 2.2, captionEnabled: showCaption)
+    }
+}
+
+public struct NativeRenderBridge: PikaRenderBridge {
+    public init() {}
+    public func computeRenderPlan(srcWidth: Int, srcHeight: Int, spec: BorderSpec, longEdge: Int) -> RenderPlan {
+        guard let plan = try? computeBorderPlan(srcW: UInt32(clamping: srcWidth), srcH: UInt32(clamping: srcHeight),
+                                              spec: spec.frame(), targetLongEdge: UInt32(clamping: longEdge)) else {
+            return RenderPlan(canvasWidth: 0, canvasHeight: 0, photoX: 0, photoY: 0, photoWidth: 0, photoHeight: 0)
+        }
+        return RenderPlan(canvasWidth: Int(plan.canvasWidth), canvasHeight: Int(plan.canvasHeight),
+                          photoX: Int(plan.photo.x), photoY: Int(plan.photo.y),
+                          photoWidth: Int(plan.photo.w), photoHeight: Int(plan.photo.h))
+    }
+}
+
+public struct StudioTask: Sendable, Equatable, Identifiable {
+    public let assets: [PhotoAsset]
+    public let border: BorderSpec
+    public let layout: CollageKind?
+    public var id: String { layout == nil ? assets.first?.id ?? "" : "collage" }
+    public init(assets: [PhotoAsset], border: BorderSpec, layout: CollageKind?) {
+        self.assets = assets
+        self.border = border
+        self.layout = layout
+    }
+
+    public var countIssue: String? {
+        guard let layout else { return nil }
+        if layout == .magazine && assets.count != 3 { return "杂志版式需要 3 张照片" }
+        if layout == .backdropStrip && !(2...7).contains(assets.count) { return "背景浮框需要 2 至 7 张照片" }
+        return (2...20).contains(assets.count) ? nil : "请选择 2 至 20 张照片"
+    }
+
+    public func render(into dir: URL, edge: UInt32, png: Bool, token: ExportToken, displayP3: Bool = false, webp: Bool = false) throws -> URL {
+        let format: FileFormat = webp ? .webp : (png ? .png : .jpg)
+        if let countIssue { throw StudioIssue.render(countIssue) }
+        let jobs = try assets.map { try $0.job(border) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let layout {
+            let url = dir.appending(path: UUID().uuidString + (png ? ".png" : ".jpg"))
+            let spec = CollageSpec(kind: layout, longEdge: edge, margin: edge/40, gap: edge/100, rgba: 0xffffffff, displayP3: displayP3)
+            _ = try renderCollageToFile(sources: jobs.map(\.source), outputPath: url.path, spec: spec,
+                                        format: format, jpegQuality: 92, token: token)
+            return url
+        }
+        guard jobs.count == 1 else { throw StudioIssue.missing }
+        let rows = try exportBatch(jobs: jobs, directory: dir.path, global: border.frame(),
+                                   output: OutputSpec(format: format, jpegQuality: 92, longEdge: edge, displayP3: displayP3),
+                                   previous: nil, token: token)
+        guard let path = rows.first?.outputPath else { throw StudioIssue.render(rows.first?.failure ?? "渲染失败") }
+        return URL(fileURLWithPath: path)
+    }
+}

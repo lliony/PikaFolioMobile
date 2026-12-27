@@ -1,0 +1,178 @@
+package com.pikafolio.mobile.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import coil.compose.AsyncImage
+import com.pikafolio.mobile.media.*
+import com.pikafolio.mobile.theme.*
+import com.pikafolio.mobile.ffi.*
+import kotlinx.coroutines.*
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.ViewModel
+import androidx.compose.runtime.saveable.rememberSaveable
+
+import uniffi.pika_core.CatalogHandle
+import uniffi.pika_core.Album
+
+class StudioState : ViewModel() {
+    var catalog by mutableStateOf<CatalogHandle?>(null)
+    var albums by mutableStateOf(emptyList<Album>())
+    var album by mutableStateOf<Long?>(null)
+    var members by mutableStateOf(emptySet<String>())
+    var filter by mutableIntStateOf(0)
+    var error by mutableStateOf("")
+    override fun onCleared() { catalog?.close() }
+
+    fun select(id: Long?) {
+        val db = catalog ?: return
+        members = id?.let { db.members(it) }.orEmpty()
+        album = id
+        db.savePreference("album", id?.toString().orEmpty())
+    }
+    fun change(block: (CatalogHandle) -> Unit) {
+        try { catalog?.let(block) }
+        catch (_: Exception) { error = "目录更新失败，请重试" }
+    }
+    val edits = mutableStateMapOf<String, Photo>()
+    val global = mutableStateOf(Mat())
+    val overrides = mutableStateMapOf<String, Mat>()
+}
+
+@Composable
+fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
+    val context = LocalContext.current
+    val repo = remember(context) { MediaStoreRepository(context) }
+    var device by rememberSaveable { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var message by remember { mutableStateOf("") }
+    var source by remember { mutableStateOf(emptyList<Photo>()) }
+    val edits = state.edits
+    var viewing by rememberSaveable { mutableStateOf<String?>(null) }
+    var studio by rememberSaveable { mutableStateOf(false) }
+    val global = state.global
+    val overrides = state.overrides
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
+    LifecycleResumeEffect(Unit) {
+        refresh++
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(device, refresh) {
+        if (state.catalog == null && CoreBridge.linked) {
+            try {
+                val db = withContext(Dispatchers.IO) { CatalogHandle(context.filesDir.resolve("pika.sqlite").path) }
+                val (base,items) = db.loadFrames()
+                global.value = base
+                overrides.putAll(items)
+                state.catalog = db
+                state.filter = db.preference("filter")?.toIntOrNull() ?: 0
+                state.albums = db.collections()
+                state.select(db.preference("album")?.toLongOrNull())
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { state.error = "目录不可用，编辑暂存于内存" }
+        }
+        suspend fun restore(rows: List<Photo>): List<Photo> = withContext(Dispatchers.IO) {
+            val db = state.catalog ?: return@withContext rows
+            rows.map { ensureActive(); db.importPhoto(it) }
+        }
+        if (!device) {
+            source = try { restore(samples()) } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { state.error = "读取画册失败"; emptyList() }
+            message = ""
+        } else {
+            if (repo.access() != Access.Full) source = emptyList()
+            message = "正在载入相册…"
+            try {
+                source = restore(repo.photos())
+                message = when (repo.access()) {
+                    Access.Denied -> "请授权读取照片，或切回示例画册"
+                    Access.Selected -> "仅显示已授权照片"
+                    Access.Full -> ""
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { source = emptyList(); message = "读取失败，请重新授权或重试" }
+        }
+    }
+    LaunchedEffect(state.catalog) {
+        val db = state.catalog ?: return@LaunchedEffect
+        snapshotFlow { global.value to overrides.toMap() }.collect { (base,items) ->
+            try { withContext(Dispatchers.IO) { db.saveFrames(base,items) } }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { state.error = "边框设置保存失败" }
+        }
+    }
+    val photos = source.map { edits[it.uri] ?: it }
+    val queue = photos.filter { it.queued }
+    val update: (Photo) -> Unit = { photo ->
+        if (state.catalog == null) edits[photo.uri] = photo
+        else state.change {
+            it.saveEdits(photo.catalogId,photo.edits())
+            edits[photo.uri] = photo
+        }
+    }
+    if (state.error.isNotEmpty()) AlertDialog(onDismissRequest = { state.error = "" },
+        text = { Text(state.error) }, confirmButton = { TextButton({state.error = ""}) { Text("关闭") } })
+    val current = photos.firstOrNull { it.uri == viewing }
+    if (current != null) {
+        PikaTheme(true) {
+            ViewerScreen(current, photos, update, { viewing = it.uri }, { viewing = null })
+        }
+        return
+    }
+    val c = Pika.current
+    BackHandler(studio) { studio = false }
+    Box(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding()) {
+        Box(Modifier.fillMaxSize().padding(bottom = 74.dp)) {
+            if (studio) ExportStudioScreen(queue, global, overrides, update) { studio = false }
+            else GalleryScreen(state, photos, dark, toggleTheme, device, message, {
+                viewing = null
+                device = !device
+                source = emptyList()
+                if (device && repo.access() == Access.Denied) launcher.launch(repo.permissions)
+            }, { launcher.launch(repo.permissions) }, update) { viewing = it.uri }
+        }
+        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp)
+            .shadow(10.dp, Pill).background(c.surface).padding(5.dp)) {
+            val x by animateDpAsState(if (studio) 112.dp else 0.dp, spring(.74f), label = "导航")
+            Box(Modifier.offset(x = x).size(112.dp, 46.dp).background(c.accent.copy(.12f), Pill))
+            Row {
+                listOf("图库", "导出").forEachIndexed { index, label ->
+                    val tint = if (studio == (index == 1)) c.accent else c.secondary
+                    Row(Modifier.size(112.dp, 46.dp).clip(Pill).clickable { studio = index == 1 },
+                        Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+                        Icon(if (index == 0) Icons.Outlined.PhotoLibrary else Icons.Outlined.IosShare,
+                            null, Modifier.size(19.dp), tint)
+                        Text(label, color = tint, fontSize = 14.sp)
+                        if (index == 1) Box(Modifier.background(c.accent, CircleShape).defaultMinSize(20.dp, 20.dp),
+                            contentAlignment = Alignment.Center) {
+                            Text(queue.size.toString(), color = c.onAccent, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Rail(content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
+        Arrangement.spacedBy(7.dp), Alignment.CenterVertically, content)
+}

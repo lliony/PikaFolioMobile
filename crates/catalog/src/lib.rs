@@ -1,0 +1,379 @@
+//! 编辑是独立文档。系统来源重新入库只刷新资源信息，不覆盖已有编辑。
+use pika_domain::*;
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use std::path::Path;
+
+pub struct Catalog(Connection);
+#[derive(Default, Clone, Copy)]
+pub enum Sort {
+    #[default]
+    TakenAt,
+    Name,
+    Rating,
+}
+#[derive(Default)]
+pub struct Filter {
+    pub min_rating: u8,
+    pub flag: Option<i8>,
+    pub queued: Option<bool>,
+    pub sort: Sort,
+    pub descending: bool,
+    pub collection: Option<i64>,
+    pub format: String,
+    pub keyword: String,
+}
+fn db(err: impl std::fmt::Display) -> PikaError {
+    PikaError::Catalog(err.to_string())
+}
+const SELECT: &str = "SELECT id,filename,taken_at,resource,edit FROM assets";
+fn decode(row: &rusqlite::Row<'_>) -> Result<Asset> {
+    let text = |i: usize| row.get::<_, String>(i).map_err(db);
+    let asset = Asset {
+        version: SCHEMA_VERSION,
+        id: text(0)?.parse().map_err(db)?,
+        filename: text(1)?,
+        taken_at: row.get(2).map_err(db)?,
+        resource: serde_json::from_str(&text(3)?).map_err(db)?,
+        edit: serde_json::from_str(&text(4)?).map_err(db)?,
+    };
+    asset.edit.validate()?;
+    Ok(asset)
+}
+impl Catalog {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let conn = Connection::open(path).map_err(db)?;
+        let version: u32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(db)?;
+        if version > SCHEMA_VERSION {
+            return Err(PikaError::Unsupported("图库版本"));
+        }
+        conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+ BEGIN IMMEDIATE;
+ CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS assets(
+ id TEXT PRIMARY KEY NOT NULL,filename TEXT NOT NULL,taken_at INTEGER NOT NULL,
+ resource TEXT NOT NULL CHECK(json_valid(resource)),
+ edit TEXT NOT NULL CHECK(json_valid(edit)),
+ rating INTEGER GENERATED ALWAYS AS (json_extract(edit,'$.rating')) CHECK(rating BETWEEN 0 AND 5),
+ flag INTEGER GENERATED ALWAYS AS (json_extract(edit,'$.flag')) CHECK(flag BETWEEN -1 AND 1),
+ queued INTEGER GENERATED ALWAYS AS (json_extract(edit,'$.queued')) CHECK(queued IN (0,1)));
+ CREATE UNIQUE INDEX IF NOT EXISTS by_source ON assets(json_extract(resource,'$.provider'),json_extract(resource,'$.source_id'));
+ CREATE INDEX IF NOT EXISTS by_date ON assets(taken_at);
+ CREATE TABLE IF NOT EXISTS collections(id INTEGER PRIMARY KEY,name TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS collection_items(collection_id INTEGER NOT NULL REFERENCES collections ON DELETE CASCADE,asset_id TEXT NOT NULL REFERENCES assets ON DELETE CASCADE, PRIMARY KEY(collection_id,asset_id));
+ CREATE TABLE IF NOT EXISTS tags(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,color TEXT);
+ CREATE TABLE IF NOT EXISTS asset_tags(asset_id TEXT NOT NULL REFERENCES assets ON DELETE CASCADE,tag_id INTEGER NOT NULL REFERENCES tags ON DELETE CASCADE,PRIMARY KEY(asset_id,tag_id));
+ CREATE TABLE IF NOT EXISTS border_presets(id INTEGER PRIMARY KEY,name TEXT NOT NULL,spec TEXT NOT NULL CHECK(json_valid(spec)));
+ PRAGMA user_version=1; COMMIT;").map_err(db)?;
+        Ok(Self(conn))
+    }
+    /// 返回实际稳定 ID。拒绝用同一个 ID 绑定不同来源。
+    pub fn upsert(&self, a: &Asset) -> Result<AssetId> {
+        if a.version != SCHEMA_VERSION || a.resource.source_id.is_empty() {
+            return Err(PikaError::Invalid("资产版本或来源"));
+        }
+        a.edit.validate()?;
+        let id:String=self.0.query_row("INSERT INTO assets(id,filename,taken_at,resource,edit) VALUES(?1,?2,?3,?4,?5)
+ ON CONFLICT(json_extract(resource,'$.provider'),json_extract(resource,'$.source_id'))
+ DO UPDATE SET filename=excluded.filename,taken_at=excluded.taken_at,resource=excluded.resource RETURNING id",
+ params![a.id.to_string(),a.filename,a.taken_at,serde_json::to_string(&a.resource).map_err(db)?,serde_json::to_string(&a.edit).map_err(db)?],|r|r.get(0)).map_err(db)?;
+        id.parse().map_err(db)
+    }
+    pub fn get(&self, id: AssetId) -> Result<Asset> {
+        self.0
+            .query_row(&format!("{SELECT} WHERE id=?"), [id.to_string()], |r| {
+                Ok(decode(r))
+            })
+            .optional()
+            .map_err(db)?
+            .ok_or(PikaError::NotFound)?
+    }
+    pub fn list(&self, f: &Filter) -> Result<Vec<Asset>> {
+        let sort = match f.sort {
+            Sort::Name => "filename COLLATE NOCASE",
+            Sort::Rating => "rating",
+            Sort::TakenAt => "taken_at",
+        };
+        let order = if f.descending { "DESC" } else { "ASC" };
+        let mut stmt=self.0.prepare(&format!("{SELECT} WHERE rating>=?1 AND (?2 IS NULL OR flag=?2) AND (?3 IS NULL OR queued=?3)
+ AND (?4 IS NULL OR EXISTS (SELECT 1 FROM collection_items WHERE asset_id=assets.id AND collection_id=?4))
+ AND (?5='' OR lower(substr(filename,-length(?5)-1))='.'||lower(?5)
+ OR (lower(?5) IN ('jpg','jpeg') AND (lower(filename) LIKE '%.jpeg' OR lower(filename) LIKE '%.jpg')))
+ AND instr(lower(filename),lower(?6))>0 ORDER BY {sort} {order},id")).map_err(db)?;
+        let mut rows = stmt
+            .query(params![
+                f.min_rating,
+                f.flag,
+                f.queued,
+                f.collection,
+                f.format.trim().trim_start_matches('.'),
+                f.keyword.trim()
+            ])
+            .map_err(db)?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().map_err(db)? {
+            out.push(decode(r)?)
+        }
+        Ok(out)
+    }
+    pub fn create_collection(&self, name: &str) -> Result<i64> {
+        if name.trim().is_empty() {
+            return Err(PikaError::Invalid("集合名称"));
+        }
+        self.0
+            .execute("INSERT INTO collections(name) VALUES(?)", [name.trim()])
+            .map_err(db)?;
+        Ok(self.0.last_insert_rowid())
+    }
+    pub fn collections(&self) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self
+            .0
+            .prepare("SELECT id,name FROM collections ORDER BY id")
+            .map_err(db)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
+    }
+    pub fn membership(&self, collection: i64, id: AssetId, include: bool) -> Result<()> {
+        let sql = if include {
+            "INSERT OR IGNORE INTO collection_items(collection_id,asset_id) VALUES(?,?)"
+        } else {
+            "DELETE FROM collection_items WHERE collection_id=? AND asset_id=?"
+        };
+        self.0
+            .execute(sql, params![collection, id.to_string()])
+            .map_err(db)?;
+        Ok(())
+    }
+    pub fn preference(&self, key: &str) -> Result<Option<String>> {
+        self.0
+            .query_row("SELECT value FROM preferences WHERE key=?", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(db)
+    }
+    pub fn save_preference(&self, key: &str, value: &str) -> Result<()> {
+        self.0
+            .execute(
+                "INSERT OR REPLACE INTO preferences VALUES(?,?)",
+                [key, value],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+    pub fn save_edit(&mut self, id: AssetId, edit: EditState) -> Result<EditState> {
+        self.edit(id, |e| *e = edit)
+    }
+    fn edit(&mut self, id: AssetId, update: impl FnOnce(&mut EditState)) -> Result<EditState> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        let key = id.to_string();
+        let raw: String = tx
+            .query_row("SELECT edit FROM assets WHERE id=?", [&key], |r| r.get(0))
+            .optional()
+            .map_err(db)?
+            .ok_or(PikaError::NotFound)?;
+        let mut state: EditState = serde_json::from_str(&raw).map_err(db)?;
+        state.validate()?;
+        update(&mut state);
+        state.validate()?;
+        tx.execute(
+            "UPDATE assets SET edit=?1 WHERE id=?2",
+            params![serde_json::to_string(&state).map_err(db)?, key],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)?;
+        Ok(state)
+    }
+    pub fn set_rating(&mut self, id: AssetId, rating: u8) -> Result<EditState> {
+        self.edit(id, |e| e.rating = rating)
+    }
+    pub fn set_flag(&mut self, id: AssetId, flag: i8) -> Result<EditState> {
+        self.edit(id, |e| e.flag = flag)
+    }
+    pub fn set_crop(&mut self, id: AssetId, crop: NormalizedRect) -> Result<EditState> {
+        self.edit(id, |e| e.crop = crop)
+    }
+    pub fn toggle_queue(&mut self, id: AssetId) -> Result<EditState> {
+        self.edit(id, |e| e.queued = !e.queued)
+    }
+    pub fn rotate_cw90(&mut self, id: AssetId) -> Result<EditState> {
+        self.edit(id, |e| {
+            e.crop = rotate_crop_cw90(e.crop);
+            e.rotation_deg = (e.rotation_deg + 90) % 360
+        })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn asset(name: &str, time: i64) -> Asset {
+        Asset::new(
+            name.into(),
+            time,
+            Resource {
+                provider: Provider::AndroidMediastore,
+                source_id: name.into(),
+                availability: Availability::Ready,
+            },
+        )
+    }
+    #[test]
+    fn reopen_and_revoke() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("a.sqlite");
+        let mut c = Catalog::open(&path).unwrap();
+        assert_eq!(
+            c.0.query_row("pragma journal_mode", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "wal"
+        );
+        let a = asset("foo", 2);
+        let id = c.upsert(&a).unwrap();
+        assert_eq!(c.get(id).unwrap(), a);
+        c.set_rating(id, 5).unwrap();
+        c.set_flag(id, 1).unwrap();
+        c.toggle_queue(id).unwrap();
+        c.set_crop(
+            id,
+            NormalizedRect {
+                x: 0.125,
+                y: 0.25,
+                w: 0.5,
+                h: 0.5,
+            },
+        )
+        .unwrap();
+        let state = c.rotate_cw90(id).unwrap();
+        assert_eq!(state.rotation_deg, 90);
+        assert_eq!(state.crop.x, 0.25);
+        assert_eq!(state.crop.y, 0.125);
+        drop(c);
+        let c = Catalog::open(path).unwrap();
+        let mut refreshed = asset("foo", 3);
+        refreshed.resource.availability = Availability::Revoked;
+        assert_eq!(c.upsert(&refreshed).unwrap(), id);
+        let new = c.get(id).unwrap();
+        assert_eq!(new.edit, state);
+        assert_eq!(new.resource.availability, Availability::Revoked)
+    }
+    #[test]
+    fn invalid_writes_roll_back() {
+        let mut c = Catalog::open(":memory:").unwrap();
+        let a = asset("x", 0);
+        assert!(matches!(c.toggle_queue(a.id), Err(PikaError::NotFound)));
+        c.upsert(&a).unwrap();
+        assert!(c.set_flag(a.id, -2).is_err());
+        assert!(c.set_rating(a.id, 6).is_err());
+        assert!(c
+            .set_crop(
+                a.id,
+                NormalizedRect {
+                    w: 0.,
+                    ..Default::default()
+                }
+            )
+            .is_err());
+        assert_eq!(c.get(a.id).unwrap(), a);
+    }
+    #[test]
+    fn filters() {
+        let mut c = Catalog::open(":memory:").unwrap();
+        let a = c.upsert(&asset("z", 1)).unwrap();
+        let b = c.upsert(&asset("a", 2)).unwrap();
+        c.set_rating(a, 4).unwrap();
+        c.set_flag(a, -1).unwrap();
+        c.toggle_queue(a).unwrap();
+        assert_eq!(c.list(&Filter::default()).unwrap()[0].id, a);
+        assert_eq!(
+            c.list(&Filter {
+                sort: Sort::Name,
+                ..Default::default()
+            })
+            .unwrap()[0]
+                .id,
+            b
+        );
+        let f = Filter {
+            sort: Sort::Rating,
+            descending: true,
+            ..Default::default()
+        };
+        assert_eq!(c.list(&f).unwrap()[0].id, a);
+        let f = Filter {
+            min_rating: 4,
+            flag: Some(-1),
+            queued: Some(true),
+            ..f
+        };
+        assert_eq!(c.list(&f).unwrap().len(), 1);
+        c.toggle_queue(a).unwrap();
+        assert!(c.list(&f).unwrap().is_empty());
+    }
+
+    #[test]
+    fn schema_and_future_version_are_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let c = Catalog::open(&path).unwrap();
+        let count:i32 = c.0.query_row("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('assets','collections','collection_items','tags','asset_tags','border_presets')", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 6);
+        c.0.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        drop(c);
+        assert!(matches!(
+            Catalog::open(&path),
+            Err(PikaError::Unsupported(_))
+        ));
+        let version: u32 = Connection::open(path)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION + 1);
+    }
+
+    #[test]
+    fn rejected_rotation_is_atomic() {
+        let mut c = Catalog::open(":memory:").unwrap();
+        let id = c.upsert(&asset("a", 1)).unwrap();
+        let before = c
+            .set_crop(
+                id,
+                NormalizedRect {
+                    x: 0.1,
+                    y: 0.3,
+                    w: 0.4,
+                    h: 0.2,
+                },
+            )
+            .unwrap();
+        c.0.execute_batch("CREATE TRIGGER reject_rotation BEFORE UPDATE ON assets BEGIN SELECT RAISE(ABORT,'blocked'); END;").unwrap();
+        assert!(matches!(c.rotate_cw90(id), Err(PikaError::Catalog(_))));
+        assert_eq!(c.get(id).unwrap().edit, before);
+    }
+
+    #[test]
+    fn membership_and_combined_search() {
+        let c = Catalog::open(":memory:").unwrap();
+        let a = c.upsert(&asset("A%_1.JPEG", 2)).unwrap();
+        c.upsert(&asset("A%_1.jpg", 1)).unwrap();
+        let id = c.create_collection("册").unwrap();
+        assert_eq!(c.collections().unwrap(), vec![(id, "册".into())]);
+        let f = Filter {
+            collection: Some(id),
+            keyword: "a%_".into(),
+            format: "jpg".into(),
+            ..Default::default()
+        };
+        c.membership(id, a, true).unwrap();
+        assert_eq!(c.list(&f).unwrap()[0].id, a);
+        c.membership(id, a, false).unwrap();
+        assert!(c.list(&f).unwrap().is_empty());
+        assert!(c.membership(id + 1, a, true).is_err());
+    }
+}

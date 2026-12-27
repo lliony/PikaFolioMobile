@@ -1,0 +1,286 @@
+use super::*;
+use pika_export as ex;
+use std::sync::Arc;
+
+#[derive(uniffi::Object, Default)]
+pub struct ExportToken(ex::CancelToken);
+#[uniffi::export]
+impl ExportToken {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+    pub fn cancel(&self) {
+        self.0.cancel()
+    }
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct PhotoSource {
+    pub path: String,
+    pub edits: AssetEdits,
+}
+impl From<PhotoSource> for ex::Source {
+    fn from(s: PhotoSource) -> Self {
+        Self {
+            path: s.path.into(),
+            edit: s.edits.into(),
+        }
+    }
+}
+#[derive(Clone, uniffi::Record)]
+pub struct FrameJob {
+    pub id: String,
+    pub source: PhotoSource,
+    pub frame: Option<FrameSpec>,
+    pub caption: String,
+    pub watermark: String,
+    pub outside: bool,
+    #[uniffi(default=None)]
+    pub style: Option<FrameStyle>,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct OutputSpec {
+    pub format: FileFormat,
+    pub jpeg_quality: u8,
+    pub long_edge: u32,
+    #[uniffi(default = false)]
+    pub display_p3: bool,
+}
+impl From<OutputSpec> for d::ExportOptions {
+    fn from(s: OutputSpec) -> Self {
+        Self {
+            format: match s.format {
+                FileFormat::Jpg => d::ExportFormat::Jpg,
+                FileFormat::Png => d::ExportFormat::Png,
+                FileFormat::Webp => d::ExportFormat::Webp,
+            },
+            jpeg_quality: s.jpeg_quality,
+            target_long_edge: s.long_edge,
+            color_space: if s.display_p3 {
+                d::ColorSpace::DisplayP3
+            } else {
+                d::ColorSpace::Srgb
+            },
+            ..Default::default()
+        }
+    }
+}
+#[derive(Clone, uniffi::Record)]
+pub struct ExportResult {
+    pub id: String,
+    pub output_path: Option<String>,
+    pub failure: Option<String>,
+}
+#[uniffi::export]
+pub fn export_batch(
+    jobs: Vec<FrameJob>,
+    directory: String,
+    global: FrameSpec,
+    output: OutputSpec,
+    previous: Option<Vec<ExportResult>>,
+    token: Arc<ExportToken>,
+) -> Result<Vec<ExportResult>, CoreError> {
+    let mut ids = std::collections::HashSet::new();
+    if jobs.iter().any(|j| j.id.is_empty() || !ids.insert(&j.id)) {
+        return Err(d::PikaError::Invalid("任务 ID 为空或重复").into());
+    }
+    let items: Vec<_> = jobs
+        .into_iter()
+        .filter(|j| {
+            previous
+                .as_ref()
+                .is_none_or(|rows| rows.iter().any(|r| r.id == j.id && r.failure.is_some()))
+        })
+        .map(|j| {
+            let mut frame: d::BorderSpec = j.frame.unwrap_or_else(|| global.clone()).into();
+            frame.caption.text = j.caption;
+            frame.style = j.style.map(Into::into).unwrap_or_default();
+            frame.watermark = d::WatermarkOptions {
+                text: j.watermark,
+                outside: j.outside,
+                opacity: 230,
+            };
+            ex::BatchItem {
+                id: j.id,
+                source: j.source.into(),
+                frame: Some(frame),
+            }
+        })
+        .collect();
+    Ok(ex::export_batch(
+        &items,
+        directory.as_ref(),
+        &global.into(),
+        &output.into(),
+        &token.0,
+        None,
+    )
+    .into_iter()
+    .map(|r| {
+        let (output_path, failure) = match r.result {
+            Ok(p) => (Some(p.to_string_lossy().into_owned()), None),
+            Err(e) => (None, Some(e.to_string())),
+        };
+        ExportResult {
+            id: r.id,
+            output_path,
+            failure,
+        }
+    })
+    .collect())
+}
+#[derive(Clone, uniffi::Enum)]
+pub enum CollageKind {
+    Grid,
+    Horizontal,
+    Vertical,
+    Auto,
+    Masonry,
+    Magazine,
+    Freeform,
+    BackdropStrip,
+}
+#[derive(Clone, uniffi::Record)]
+pub struct CollageSpec {
+    pub kind: CollageKind,
+    pub long_edge: u32,
+    pub margin: u32,
+    pub gap: u32,
+    pub rgba: u32,
+    #[uniffi(default = false)]
+    pub display_p3: bool,
+    #[uniffi(default=None)]
+    pub layers: Option<Vec<Layer>>,
+    #[uniffi(default=None)]
+    pub aspects: Option<Vec<f64>>,
+}
+impl From<CollageSpec> for d::CollageSpec {
+    fn from(s: CollageSpec) -> Self {
+        Self {
+            layout: match s.kind {
+                CollageKind::Auto => d::CollageLayout::Auto,
+                CollageKind::Masonry => d::CollageLayout::Masonry,
+                CollageKind::Magazine => d::CollageLayout::Magazine,
+                CollageKind::Freeform => d::CollageLayout::Freeform,
+                CollageKind::BackdropStrip => d::CollageLayout::BackdropStrip,
+                CollageKind::Grid => d::CollageLayout::Grid,
+                _ => d::CollageLayout::Strip,
+            },
+            layers: s
+                .layers
+                .unwrap_or_default()
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            aspects: s.aspects.unwrap_or_default(),
+            vertical: matches!(s.kind, CollageKind::Vertical),
+            long_edge: s.long_edge,
+            margin: s.margin,
+            gap: s.gap,
+            background: s.rgba.to_be_bytes(),
+        }
+    }
+}
+#[derive(uniffi::Record)]
+pub struct CollagePlan {
+    pub width: u32,
+    pub height: u32,
+    pub cells: Vec<RectPx>,
+}
+impl From<d::CollagePlan> for CollagePlan {
+    fn from(p: d::CollagePlan) -> Self {
+        Self {
+            width: p.width,
+            height: p.height,
+            cells: p.cells.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+#[uniffi::export]
+pub fn compute_collage_plan(count: u32, spec: CollageSpec) -> Result<CollagePlan, CoreError> {
+    Ok(pika_render::compute_collage_plan(count as usize, &spec.into())?.into())
+}
+#[uniffi::export]
+pub fn render_collage_to_file(
+    sources: Vec<PhotoSource>,
+    output_path: String,
+    spec: CollageSpec,
+    format: FileFormat,
+    jpeg_quality: u8,
+    token: Arc<ExportToken>,
+) -> Result<CollagePlan, CoreError> {
+    let opts = OutputSpec {
+        format,
+        jpeg_quality,
+        long_edge: spec.long_edge,
+        display_p3: spec.display_p3,
+    };
+    Ok(ex::render_collage_to_file(
+        &sources.into_iter().map(Into::into).collect::<Vec<_>>(),
+        output_path.as_ref(),
+        &spec.into(),
+        &opts.into(),
+        &token.0,
+    )?
+    .into())
+}
+#[derive(Clone, uniffi::Record)]
+pub struct FrameStyle {
+    pub brand: Option<String>,
+    pub font_path: Option<String>,
+    pub watermark_png: Option<String>,
+    pub watermark_left: bool,
+    pub date: Option<String>,
+    pub recipe: Option<String>,
+    pub parameters: Option<String>,
+    pub film120: bool,
+    pub phone: bool,
+    pub body_png: Option<String>,
+    pub mask_png: Option<String>,
+    pub zoom: Option<f64>,
+    pub pan_x: f64,
+    pub pan_y: f64,
+}
+impl From<FrameStyle> for d::FrameStyle {
+    fn from(v: FrameStyle) -> Self {
+        Self {
+            brand: v.brand,
+            font_path: v.font_path,
+            watermark_png: v.watermark_png,
+            watermark_left: v.watermark_left,
+            date: v.date,
+            recipe: v.recipe,
+            parameters: v.parameters,
+            film120: v.film120,
+            phone: v.phone,
+            body_png: v.body_png,
+            mask_png: v.mask_png,
+            zoom: v.zoom,
+            pan_x: v.pan_x,
+            pan_y: v.pan_y,
+        }
+    }
+}
+#[derive(Clone, uniffi::Record)]
+pub struct Layer {
+    pub x: f64,
+    pub y: f64,
+    pub scale: f64,
+    pub degrees: f64,
+}
+impl From<Layer> for d::Layer {
+    fn from(v: Layer) -> Self {
+        Self {
+            x: v.x,
+            y: v.y,
+            scale: v.scale,
+            degrees: v.degrees,
+        }
+    }
+}
+#[uniffi::export]
+pub fn validate_watermark(path: String) -> Result<(), CoreError> {
+    pika_render::load_png(&path)?;
+    Ok(())
+}

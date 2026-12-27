@@ -1,0 +1,176 @@
+package com.pikafolio.mobile.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
+import coil.compose.AsyncImage
+import com.pikafolio.mobile.media.*
+import com.pikafolio.mobile.theme.*
+import com.pikafolio.mobile.ffi.*
+import kotlinx.coroutines.*
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.gestures.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import kotlin.math.max
+
+@Composable
+fun rememberPhoto(photo: Photo): State<Result<Bitmap>?> {
+    val context = LocalContext.current
+    return key(photo.uri, photo.rotation, photo.square) {
+        produceState<Result<Bitmap>?>(null) {
+            value = try { Result.success(CoreBridge.bitmap(context, photo, 2560)) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { Result.failure(e) }
+        }
+    }
+}
+
+@Composable
+fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select: (Photo) -> Unit, close: () -> Unit) {
+    BackHandler(onBack = close)
+    val c = Pika.current
+    var compare by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf(true) }
+    val result by rememberPhoto(p)
+    val bitmap = result?.getOrNull()
+    val current = photos.indexOf(p)
+    val strip = rememberLazyListState()
+    LaunchedEffect(current) { strip.scrollToItem(current.coerceAtLeast(0)) }
+    Column(Modifier.fillMaxSize().background(c.stage).safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Capsule("返回", onClick = close)
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(p.name, color = c.text, fontSize = 13.sp, maxLines = 1)
+                Text("${current+1} / ${photos.size}", color = c.secondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            }
+            Capsule(if (p.queued) "✓ 待导出" else "加入导出", selected = p.queued) { update(p.copy(queued = !p.queued)) }
+        }
+        key(p.uri, p.square, p.rotation, bitmap) {
+            var scale by remember { mutableFloatStateOf(1f) }
+            var pan by remember { mutableStateOf(Offset.Zero) }
+            var original by remember { mutableStateOf(false) }
+            var focus by remember { mutableFloatStateOf(2f) }
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                .onSizeChanged { s ->
+                    if (bitmap != null && s.width > 0 && s.height > 0) focus = max(bitmap.width/s.width.toFloat(), bitmap.height/s.height.toFloat()).coerceIn(.05f,8f)
+                }
+                .pointerInput(bitmap) {
+                    detectTapGestures(onDoubleTap = {
+                        scale = if (scale != 1f) 1f else focus
+                        pan = Offset.Zero
+                    }, onLongPress = { original = true }, onPress = { tryAwaitRelease(); original = false })
+                }.pointerInput(Unit) {
+                    detectTransformGestures { _, delta, zoom, _ ->
+                        scale = (scale * zoom).coerceIn(1f,8f)
+                        val x = size.width * (scale-1)/2
+                        val y = size.height * (scale-1)/2
+                        pan = Offset((pan.x+delta.x).coerceIn(-x,x), (pan.y+delta.y).coerceIn(-y,y))
+                    }
+                }, contentAlignment = Alignment.Center) {
+                if (bitmap == null) Text(if (result == null) "载入中…" else "照片不可用，请检查授权", color = c.secondary)
+                else {
+                    Box(Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = scale; scaleY = scale; translationX = pan.x; translationY = pan.y
+                    }, contentAlignment = Alignment.Center) {
+                        Image(bitmap.asImageBitmap(), p.name, Modifier.fillMaxSize())
+                        if (compare || original) AsyncImage(p.uri, "原图", Modifier.fillMaxSize().drawWithContent {
+                            clipRect(right = if (original) size.width else size.width/2) { this@drawWithContent.drawContent() }
+                        })
+                    }
+                    if (compare && !original) Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White))
+                    if (p.square && !original) Canvas(Modifier.aspectRatio(1f).fillMaxSize()) {
+                        for (n in 1..2) {
+                            val v = size.width*n/3
+                            drawLine(Color.White.copy(.7f), Offset(v,0f), Offset(v,size.height))
+                            drawLine(Color.White.copy(.7f), Offset(0f,v), Offset(size.width,v))
+                        }
+                    }
+                }
+            }
+        }
+        if (info && bitmap != null) Row(Modifier.padding(10.dp).fillMaxWidth().background(c.surface,RoundedCornerShape(18.dp))
+            .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (p.logo.isNotEmpty()) AsyncImage(p.logo, p.camera, Modifier.padding(end = 8.dp).size(36.dp))
+            Column(Modifier.weight(1f)) {
+                Text(p.camera.ifEmpty { p.day.toString() },color = c.text,fontSize = 13.sp)
+                Text(p.exif.ifEmpty { p.type },color = c.secondary,fontFamily = FontFamily.Monospace,fontSize = 10.sp)
+            }
+            Histogram(bitmap)
+        }
+        Rail {
+            Row(Modifier.background(c.surface,Pill)) {
+                (1..5).forEach { rating ->
+                    Icon(if (rating <= p.rating) Icons.Outlined.Star else Icons.Outlined.StarBorder, "$rating 星",
+                        Modifier.clickable { update(p.copy(rating = if (rating == p.rating) 0 else rating)) }.padding(5.dp).size(20.dp), c.accent)
+                }
+            }
+            val icons = listOf(Icons.Outlined.Flag, Icons.Outlined.Close, Icons.AutoMirrored.Outlined.RotateRight,
+                Icons.Outlined.Crop, Icons.Outlined.Compare, Icons.Outlined.Info)
+            icons.forEachIndexed { i, icon ->
+                val active = listOf(p.flag==1,p.flag == -1,p.rotation!=0,p.square,compare,info)[i]
+                val tint = when (i) { 0 -> c.keep; 1 -> c.reject; else -> c.accent }
+                IconButton({
+                    when (i) {
+                        0,1 -> update(p.copy(flag = if (active) 0 else if (i == 0) 1 else -1))
+                        2 -> update(p.rotated())
+                        3 -> update(p.copy(square = !p.square))
+                        4 -> compare = !compare
+                        else -> info = !info
+                    }
+                }, Modifier.size(40.dp).background(c.surface,CircleShape).border(1.dp,if (active) tint else c.elevated,CircleShape)) {
+                    Icon(icon,listOf("留旗","弃旗","旋转","方形裁切","A|B 对比","EXIF")[i], Modifier.size(19.dp), if (active) tint else c.text)
+                }
+            }
+        }
+        LazyRow(state = strip, contentPadding = PaddingValues(10.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            items(photos, key = { it.uri }) { photo ->
+                AsyncImage(photo.uri, photo.name, Modifier.size(58.dp).clip(RoundedCornerShape(10.dp))
+                    .border(2.dp,if (p == photo) c.accent else Color.Transparent,RoundedCornerShape(10.dp))
+                    .clickable { select(photo) }, contentScale = ContentScale.Crop)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Histogram(bitmap: Bitmap) {
+    val bins = remember(bitmap) {
+        val counts = Array(3) { IntArray(64) }
+        for (y in 0 until bitmap.height step max(1,bitmap.height/80))
+            for (x in 0 until bitmap.width step max(1,bitmap.width/100)) {
+                val rgb = bitmap.getPixel(x,y)
+                for (k in 0..2) counts[k][(rgb shr (18-k*8)) and 63]++
+            }
+        counts
+    }
+    Canvas(Modifier.size(74.dp,34.dp)) {
+        val peak = bins.maxOf { it.max() }.toFloat()
+        listOf(Color.Red, Color.Green, Color.Cyan).forEachIndexed { k, color ->
+            bins[k].forEachIndexed { j, n ->
+                val x = size.width*j/64
+                drawLine(color.copy(.55f), Offset(x,size.height), Offset(x,size.height*(1-n/peak)), size.width/64)
+            }
+        }
+    }
+}

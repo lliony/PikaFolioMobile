@@ -1,0 +1,24 @@
+[package]
+name = "pika-ffi"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+pika-catalog = { version = "0.1.0", path = "../catalog" }
+pika-domain.workspace = true
+pika-export.workspace = true
+pika-render.workspace = true
+thiserror.workspace = true
+uniffi = "0.29.5"
+
+[lib]
+name = "pika_core"
+crate-type = ["lib","staticlib","cdylib"]
+
+[features]
+cli = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+required-features = ["cli"]

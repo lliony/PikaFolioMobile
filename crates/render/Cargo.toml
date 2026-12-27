@@ -1,0 +1,10 @@
+[package]
+name = "pika-render"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+pika-domain.workspace = true
+image.workspace = true
+ab_glyph = "0.2"
+resvg = {version="0.45",default-features=false}

@@ -1,0 +1,139 @@
+import SwiftUI
+import Photos
+import PikaFolioCore
+import PikaNative
+
+struct NativePreview: View {
+    let job: StudioTask
+    @State private var image: CGImage?
+    @State private var problem: String?
+
+    var body: some View {
+        ZStack {
+            if let problem { Text(problem).font(.caption) }
+            else if let image {
+                Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+            } else { ProgressView() }
+        }
+        .task(id: job) {
+            problem = nil
+            if let issue = job.countIssue {
+                problem = issue
+                return
+            }
+            let token = ExportToken()
+            do {
+                try await Task.sleep(for: .milliseconds(100))
+                let result = try await withTaskCancellationHandler {
+                    try await Task.detached(priority: .userInitiated) {
+                        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+                        defer { try? FileManager.default.removeItem(at: dir) }
+                        let url = try job.render(into: dir, edge: 1080, png: true, token: token)
+                        // SwiftUI 可能延迟显示，清理临时目录前完成解码。
+                        let data = try Data(contentsOf: url)
+                        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately:true] as CFDictionary) else { throw StudioIssue.missing }
+                        return image
+                    }.value
+                } onCancel: { token.cancel() }
+                try Task.checkCancellation()
+                image = result
+            } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        }
+    }
+}
+
+struct StudioOutput: View {
+    let jobs: [StudioTask]
+    let palette: PikaPalette
+    var editWatermark: () -> Void = {}
+    @State private var format = FileFormat.jpg
+    @State private var p3 = false
+    @State private var files: [URL] = []
+    @State private var directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    @State private var edge: UInt32 = 2048
+    @State private var completed: Set<String> = []
+    @State private var failures: [String:String] = [:]
+    @State private var active: ExportToken?
+    @State private var cancelled = false
+    @State private var operation: Task<Void, Never>?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("输出设置 · \(jobs.count) 张作品").font(.headline)
+            Group {
+                Picker("格式", selection: $format) {
+                    Text("JPG 92%").tag(FileFormat.jpg)
+                    Text("PNG").tag(FileFormat.png)
+                    if jobs.first?.layout == nil { Text("WebP").tag(FileFormat.webp) }
+                }
+                Picker("色彩空间", selection: $p3) {
+                    Text("sRGB").tag(false)
+                    Text("Display P3").tag(true)
+                }
+                Picker("长边", selection: $edge) {
+                    ForEach([UInt32(1080),2048,4096], id: \.self) { value in Text("\(value) px").tag(value) }
+                }
+            }.pickerStyle(.segmented).disabled(active != nil || !completed.isEmpty)
+            if jobs.first?.layout == nil && active == nil && completed.isEmpty {
+                Button("文字或 PNG 水印", action: editWatermark).buttonStyle(.bordered).buttonBorderShape(.capsule)
+            }
+            Text(format == .webp ? "生成后请分享或存储到文件" : "新副本不保留 EXIF").font(.caption).foregroundStyle(palette.textSub)
+            ProgressView(value: Double(completed.count), total: Double(max(1,jobs.count)))
+            ScrollView {
+                ForEach(jobs) { job in
+                    HStack {
+                        Text(job.layout == nil ? job.assets.first?.filename ?? "" : "拼图").lineLimit(1)
+                        Spacer()
+                        Text(completed.contains(job.id) ? (format == .webp ? "已生成" : "已保存") : failures[job.id] ?? "待处理")
+                            .foregroundStyle(failures[job.id] == nil ? palette.keep : palette.reject)
+                    }.font(.caption)
+                }
+            }
+            if !files.isEmpty { ShareLink(items: files) { Label("分享或存储到文件", systemImage: "square.and.arrow.up") } }
+            if let active {
+                Button("取消导出") { cancelled = true; active.cancel(); operation?.cancel() }
+            } else if completed.count == jobs.count {
+                Button(format == .webp ? "关闭" : "已保存至系统相册 · 完成") { dismiss() }
+            } else {
+                PikaPrimaryPillButton(title: failures.isEmpty && !cancelled ? "开始导出" : "重试未保存项",
+                                      systemImage: "square.and.arrow.up", palette: palette) {
+                    let token = ExportToken()
+                    active = token
+                    cancelled = false
+                    operation = Task { await run(token) }
+                }
+            }
+        }
+        .padding(20).tint(palette.accent).foregroundStyle(palette.text)
+        .background(palette.surface.ignoresSafeArea()).interactiveDismissDisabled(active != nil)
+        .onDisappear { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    @MainActor private func run(_ token: ExportToken) async {
+        defer { active = nil; operation = nil }
+        let access: PHAuthorizationStatus = format == .webp ? .authorized : await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard access == .authorized || access == .limited else {
+            for job in jobs where !completed.contains(job.id) { failures[job.id] = "请在设置中授权添加照片" }
+            return
+        }
+        for job in jobs where !completed.contains(job.id) {
+            if cancelled { return }
+            do {
+                if format == .webp {
+                    let destination = directory, size = edge, wide = p3
+                    let file = try await Task.detached {
+                        try job.render(into: destination, edge: size, png: false, token: token, displayP3: wide, webp: true)
+                    }.value
+                    files.append(file)
+                } else {
+                    try await job.publish(edge: edge, png: format == .png, token: token, displayP3: p3)
+                }
+                completed.insert(job.id)
+                failures.removeValue(forKey: job.id)
+            } catch { failures[job.id] = cancelled ? "已取消" : error.localizedDescription }
+        }
+    }
+}

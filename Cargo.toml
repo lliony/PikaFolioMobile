@@ -1,0 +1,15 @@
+[workspace]
+members = ["crates/domain","crates/catalog","crates/render","crates/export","crates/ffi"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+pika-domain = { path = "crates/domain" }
+pika-render = { path = "crates/render" }
+pika-export = { path = "crates/export" }
+image = { version = "0.25.10", default-features = false, features = ["jpeg","png","webp"] }
+tempfile = "3"
+thiserror = "2"

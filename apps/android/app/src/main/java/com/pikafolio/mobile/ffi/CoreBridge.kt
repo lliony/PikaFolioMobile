@@ -1,0 +1,130 @@
+package com.pikafolio.mobile.ffi
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.net.Uri
+import android.provider.MediaStore
+import com.pikafolio.mobile.media.Photo
+import kotlinx.coroutines.*
+import uniffi.pika_core.*
+import java.io.File
+import java.util.UUID
+
+data class Mat(val kind: FrameKind = FrameKind.BRAND, val width: Float = 6f, val caption: Boolean = true,
+    val watermark: String = "", val outside: Boolean = false, val captionText: String = "", val png: String? = null) {
+    val film get() = kind == FrameKind.FILM
+    fun spec() = FrameSpec(kind, width.toDouble(), if (film) 0x191919ffu else 0xffffffffu, 2.2, caption)
+}
+
+object CoreBridge {
+    val linked by lazy {
+        try { pikaCoreVersion().isNotBlank() } catch (_: LinkageError) { false }
+    }
+
+    // ImageDecoder 先应用 EXIF 方向，手动编辑在显示坐标系完成。
+    suspend fun bitmap(context: Context, photo: Photo, edge: Int): Bitmap = withContext(Dispatchers.IO) {
+        val source = if (photo.uri.startsWith("file:///android_asset/"))
+            ImageDecoder.createSource(context.assets, photo.uri.substringAfter("android_asset/"))
+        else ImageDecoder.createSource(context.contentResolver, Uri.parse(photo.uri))
+        val raw = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val w = info.size.width
+            val h = info.size.height
+            val scale = minOf(1.0, edge.toDouble() / maxOf(w, h))
+            decoder.setTargetSize(maxOf(1, (w * scale).toInt()), maxOf(1, (h * scale).toInt()))
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
+        }
+        val width = if (photo.square) minOf(raw.width, raw.height) else raw.width
+        val height = if (photo.square) width else raw.height
+        Bitmap.createBitmap(raw, (raw.width-width)/2, (raw.height-height)/2, width, height,
+            Matrix().apply { postRotate(photo.rotation.toFloat()) }, true)
+    }
+
+    private fun caption(file: File, p: Photo): String {
+        if (p.camera.isNotEmpty()) return "${p.camera}  35mm\n${p.exif.replace("ƒ","f")}"
+        return runCatching {
+            val exif = android.media.ExifInterface(file.path)
+            fun attr(key: String) = exif.getAttribute(key).orEmpty()
+            val camera = listOf(attr("Model"),attr("LensModel")).filter { it.isNotBlank() }.joinToString("  ")
+            val focal = exif.getAttributeDouble("FocalLength",0.0)
+            val time = exif.getAttributeDouble("ExposureTime",0.0)
+            val params = listOfNotNull(
+                if (focal > 0) "${focal.toInt()}mm" else null,
+                attr("FNumber").takeIf { it.isNotEmpty() }?.let { "f/$it" },
+                if (time in 0.000001..0.5) "1/${kotlin.math.round(1/time).toInt()}s" else if (time>0) "${time}s" else null,
+                attr("ISOSpeedRatings").takeIf { it.isNotEmpty() }?.let { "ISO $it" }
+            ).joinToString("  ")
+            listOf(camera,params).filter { it.isNotEmpty() }.joinToString("\n")
+        }.getOrNull().orEmpty().ifBlank { "${p.day}   ${p.type}" }
+    }
+
+    private suspend fun stage(context: Context, dir: File, index: Int, p: Photo, edge: Int): PhotoSource {
+        val file = File(dir,"input-$index")
+        val edits = p.edits()
+        if (p.uri.startsWith("file:///android_asset/") || p.type in listOf("JPEG","JPG","PNG")) {
+            val stream = if (p.uri.startsWith("file:")) context.assets.open(p.uri.substringAfter("android_asset/"))
+                else checkNotNull(context.contentResolver.openInputStream(Uri.parse(p.uri)))
+            stream.use { input -> file.outputStream().use { input.copyTo(it) } }
+            edits.exifOriented = false
+        } else {
+            file.outputStream().use {
+                check(bitmap(context,p.copy(rotation = 0,square = false),edge).compress(Bitmap.CompressFormat.PNG,100,it))
+            }
+        }
+        return PhotoSource(file.path,edits)
+    }
+
+    // 预览和导出共享同一个 Rust 合成入口。每次只发布成功完成的副本。
+    suspend fun render(context: Context, photos: List<Photo>, mat: Mat, layout: CollageKind?, edge: Int,
+        format: FileFormat, quality: Int, token: ExportToken, preview: Boolean, displayP3: Boolean = false): Bitmap? = withContext(Dispatchers.IO) {
+        check(linked)
+        val dir = File(context.cacheDir, UUID.randomUUID().toString())
+        check(dir.mkdir())
+        try {
+            val sources = photos.mapIndexed { i,p -> ensureActive(); stage(context,dir,i,p,edge) }
+            ensureActive()
+            val output = if (layout == null) {
+                val src = sources.single()
+                val text = mat.captionText.ifBlank { caption(File(src.path),photos.single()) }
+                val job = FrameJob("photo",src,null,text,mat.watermark,mat.outside,
+                    FrameStyle(null,null,mat.png,false,photos.single().day.toString(),null,null,false,false,null,null,null,0.0,0.0))
+                val row = exportBatch(listOf(job),dir.path,mat.spec(),OutputSpec(format,quality.toUByte(),edge.toUInt(),displayP3),null,token).single()
+                File(checkNotNull(row.outputPath) { row.failure ?: "渲染失败" })
+            } else {
+                val file = File(dir,"collage")
+                val spec = CollageSpec(layout,edge.toUInt(),(edge/40).toUInt(),(edge/100).toUInt(),0xffffffffu,displayP3)
+                renderCollageToFile(sources,file.path,spec,format,quality.toUByte(),token)
+                file
+            }
+            ensureActive()
+            if (preview) checkNotNull(android.graphics.BitmapFactory.decodeFile(output.path))
+            else { publish(context,dir,output,format); null }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun publish(context: Context, dir: File, output: File, format: FileFormat) {
+        val resolver = context.contentResolver
+        val ext = if (format == FileFormat.JPG) "jpeg" else format.name.lowercase()
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "PikaFolio-${dir.name}.$ext")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/$ext")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/PikaFolio")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+        try {
+            checkNotNull(resolver.openOutputStream(uri)).use { out -> output.inputStream().use { it.copyTo(out) } }
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            check(resolver.update(uri, values, null, null) == 1)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+    }
+}

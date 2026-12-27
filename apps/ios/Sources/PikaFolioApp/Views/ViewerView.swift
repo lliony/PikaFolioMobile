@@ -1,0 +1,201 @@
+import SwiftUI
+import PikaFolioCore
+
+public struct ViewerView: View {
+    @Bindable var store: PikaStore
+    @State private var currentId: String
+    @State private var isZoomed = false
+    @State private var showAB = false
+    @State private var showExif = true
+    let onClose: () -> Void
+
+    public init(store: PikaStore, initialAssetId: String, onClose: @escaping () -> Void) {
+        self.store = store
+        self._currentId = State(initialValue: initialAssetId)
+        self.onClose = onClose
+    }
+
+    private var currentAsset: PhotoAsset {
+        store.assets.first(where: { $0.id == currentId }) ?? store.assets[0]
+    }
+
+    public var body: some View {
+        let asset = currentAsset
+        let accent = Color(hex: 0xDDBD8B)
+
+        VStack(spacing: 8) {
+            // Top bar
+            HStack {
+                Button(action: onClose) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                        Text("画册")
+                    }
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                }
+                .buttonStyle(PikaScaleButtonStyle())
+
+                Spacer()
+
+                VStack(spacing: 1) {
+                    Text(asset.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("\(asset.filename) · \(asset.formatBadge)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.62))
+                }
+
+                Spacer()
+
+                Button {
+                    store.toggleQueue(for: asset.id)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: asset.queuedForExport ? "checkmark" : "plus")
+                        Text(asset.queuedForExport ? "待导出" : "入队")
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(asset.queuedForExport ? Color(hex: 0x141516) : .white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Capsule().fill(asset.queuedForExport ? accent : Color.white.opacity(0.12)))
+                }
+                .buttonStyle(PikaScaleButtonStyle())
+            }
+            .padding(.horizontal, 12)
+
+            // Main Darkroom Photo Stage
+            ZStack {
+                if showAB, let other = store.assets.first(where: { $0.id != asset.id }) {
+                    HStack(spacing: 2) {
+                        PhotoArtPlaceholder(asset: asset)
+                        PhotoArtPlaceholder(asset: other)
+                    }
+                } else {
+                    NativePreview(job: StudioTask(assets: [asset],
+                        border: BorderSpec(type: .none, marginMm: 0, showCaption: false, showWatermark: false), layout: nil))
+                        .scaleEffect(isZoomed ? 1.75 : 1.0)
+                }
+
+                if asset.crop != .full && !showAB && !isZoomed {
+                    Canvas { ctx, size in
+                        var grid = Path()
+                        for i in 1...2 {
+                            let v = size.width * CGFloat(i) / 3
+                            grid.move(to: CGPoint(x: v, y: 0))
+                            grid.addLine(to: CGPoint(x: v, y: size.height))
+                            grid.move(to: CGPoint(x: 0, y: v))
+                            grid.addLine(to: CGPoint(x: size.width, y: v))
+                        }
+                        ctx.stroke(grid, with: .color(.white.opacity(0.7)), lineWidth: 0.5)
+                    }.aspectRatio(1, contentMode: .fit)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 8)
+            .onTapGesture(count: 2) {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                    isZoomed.toggle()
+                }
+            }
+
+            if showExif {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(asset.exif.camera)
+                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white)
+                        Text("\(asset.exif.lens) · \(asset.exif.aperture) · \(asset.exif.shutter) · \(asset.exif.iso)")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.68))
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    PikaRGBHistogramView(asset: asset)
+                        .frame(width: 84, height: 36)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.white.opacity(0.06))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+                )
+                .padding(.horizontal, 12)
+            }
+
+            // Bottom Stars + 6 Circular Darkroom Tools
+            HStack {
+                HStack(spacing: 4) {
+                    ForEach(1...5, id: \.self) { star in
+                        Button {
+                            store.setRating(star, for: asset.id)
+                        } label: {
+                            Image(systemName: star <= asset.rating ? "star.fill" : "star")
+                                .font(.system(size: 12))
+                                .foregroundStyle(star <= asset.rating ? accent : .white.opacity(0.35))
+                        }
+                        .buttonStyle(PikaScaleButtonStyle())
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(Capsule().fill(Color.white.opacity(0.07)))
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    circleTool("flag", active: asset.flag == .picked, tint: Color(hex: 0x6CD3A1)) { store.setFlag(.picked, for: asset.id) }
+                    circleTool("xmark", active: asset.flag == .rejected, tint: Color(hex: 0xFF817A)) { store.setFlag(.rejected, for: asset.id) }
+                    circleTool("rotate.right", active: asset.rotationDeg != 0, tint: accent) { store.rotateCW90(for: asset.id) }
+                    circleTool("crop", active: asset.crop != .full, tint: accent) { store.toggleCrop(for: asset.id) }
+                    circleTool("rectangle.split.2x1", active: showAB, tint: accent) { showAB.toggle() }
+                    circleTool("info.circle", active: showExif, tint: accent) { showExif.toggle() }
+                }
+            }
+            .padding(.horizontal, 12)
+
+            // Filmstrip
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(store.assets) { item in
+                        let active = item.id == asset.id
+                        PhotoArtPlaceholder(asset: item)
+                            .frame(width: 48, height: 38)
+                            .clipShape(RoundedRectangle(cornerRadius: PikaRadius.filmstrip, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: PikaRadius.filmstrip, style: .continuous)
+                                    .strokeBorder(active ? accent : .clear, lineWidth: 2)
+                            )
+                            .opacity(active ? 1.0 : 0.56)
+                            .onTapGesture { currentId = item.id }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
+        }
+        .background(Color(hex: 0x101112).ignoresSafeArea())
+    }
+
+    private func circleTool(_ icon: String, active: Bool, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(active ? tint : .white.opacity(0.8))
+                .frame(width: 31, height: 31)
+                .background(
+                    Circle()
+                        .fill(active ? Color.white.opacity(0.15) : Color.white.opacity(0.06))
+                        .overlay(Circle().strokeBorder(active ? tint : Color.white.opacity(0.10), lineWidth: 1))
+                )
+        }
+        .buttonStyle(PikaScaleButtonStyle())
+    }
+}

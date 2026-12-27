@@ -1,0 +1,11 @@
+[package]
+name = "pika-export"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+pika-domain.workspace = true
+image.workspace = true
+pika-render.workspace = true
+tempfile.workspace = true
+moxcms = "0.8.2"

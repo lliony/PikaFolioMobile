@@ -1,0 +1,69 @@
+package com.pikafolio.mobile.media
+
+import android.Manifest.permission.*
+import android.content.ContentUris
+import android.content.Context
+import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.os.Build
+import android.provider.MediaStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+enum class Access { Full, Selected, Denied }
+data class Photo(
+    val uri: String, val name: String, val day: LocalDate, val location: String = "",
+    val camera: String = "", val exif: String = "", val logo: String = "",
+    val type: String = "JPG", val rating: Int = 0, val flag: Int = 0, val queued: Boolean = false,
+    val rotation: Int = 0, val square: Boolean = false,
+    val width: Int = 960, val height: Int = 720, val catalogId: String = ""
+)
+
+class MediaStoreRepository(private val context: Context) {
+    val permissions: Array<String> get() = when {
+        Build.VERSION.SDK_INT >= 34 -> arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(READ_MEDIA_IMAGES)
+        else -> arrayOf(READ_EXTERNAL_STORAGE)
+    }
+    fun access(): Access = when {
+        context.checkSelfPermission(permissions.first()) == PERMISSION_GRANTED -> Access.Full
+        Build.VERSION.SDK_INT >= 34 && context.checkSelfPermission(READ_MEDIA_VISUAL_USER_SELECTED) == PERMISSION_GRANTED -> Access.Selected
+        else -> Access.Denied
+    }
+
+    // 每次恢复前台重新查询授权范围。无权访问的行不可据此判定被删除。
+    suspend fun photos(): List<Photo> = withContext(Dispatchers.IO) {
+        if (access() == Access.Denied) return@withContext emptyList()
+        val base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val columns = arrayOf("_id", "_display_name", "datetaken", "date_added", "mime_type", "width", "height", "orientation")
+        val cursor = context.contentResolver.query(base, columns, null, null, "datetaken DESC, _id DESC")
+            ?: error("相册暂时不可用")
+        cursor.use {
+            buildList {
+                while (it.moveToNext()) {
+                    val millis = if (it.isNull(2)) it.getLong(3) * 1000L else it.getLong(2)
+                    val swap = it.getInt(7) % 180 != 0
+                    add(Photo(ContentUris.withAppendedId(base, it.getLong(0)).toString(),
+                        it.getString(1) ?: "照片", Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate(),
+                        width = it.getInt(if (swap) 6 else 5).coerceAtLeast(1),
+                        height = it.getInt(if (swap) 5 else 6).coerceAtLeast(1),
+                        type = it.getString(4)?.substringAfter('/')?.uppercase() ?: "照片"))
+                }
+            }
+        }
+    }
+}
+
+fun Photo.rotated() = copy(rotation = (rotation + 90) % 360)
+
+fun samples() = listOf("alpine", "kyoto", "arch", "coast", "extra1", "extra2").mapIndexed { i, id ->
+    val camera = i % 3
+    Photo("file:///android_asset/photo-$id.jpg", "PF_00${31-i}.JPG",
+        LocalDate.of(2026, 10, 18-i/3), if (i < 3) "山间漫游" else "沿海日记",
+        listOf("Hasselblad X2D", "FUJIFILM X-T5", "Leica Q3")[camera],
+        "35 mm   ƒ/2.8   1/500 s   ISO 100",
+        "file:///android_asset/logo-${listOf("hasselblad","fuji","leica")[camera]}.svg",
+        listOf("RAW+JPG", "LIVE", "JPG")[camera], 5-i%3, if (i%2==0) 1 else 0, i < 2)
+}

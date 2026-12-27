@@ -1,0 +1,355 @@
+//! 可持久化契约。照片方向和手动旋转分开处理，裁切基于已旋转的显示坐标。
+use serde::{Deserialize, Serialize};
+pub use uuid::Uuid as AssetId;
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, thiserror::Error)]
+pub enum PikaError {
+    #[error("参数无效: {0}")]
+    Invalid(&'static str),
+    #[error("当前版本不支持: {0}")]
+    Unsupported(&'static str),
+    #[error("找不到资产")]
+    NotFound,
+    #[error("图库错误: {0}")]
+    Catalog(String),
+    #[error("解码失败: {0}")]
+    Decode(String),
+    #[error("编码失败: {0}")]
+    Encode(String),
+    #[error("文件错误: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("已取消")]
+    Cancelled,
+}
+pub type Result<T> = std::result::Result<T, PikaError>;
+
+macro_rules! model {
+    ($item:item) => {
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        $item
+    };
+}
+macro_rules! choices {
+ ($name:ident,$case:literal,$($v:ident),+) => {
+ #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
+ #[serde(rename_all=$case)]
+ pub enum $name { $($v),+ }
+ }
+}
+choices!(
+    Provider,
+    "snake_case",
+    IosPhotokit,
+    AndroidMediastore,
+    SandboxImport
+);
+choices!(
+    Availability,
+    "snake_case",
+    Ready,
+    CloudOnly,
+    Revoked,
+    Missing
+);
+model!(
+    pub struct Resource {
+        pub provider: Provider,
+        pub source_id: String,
+        pub availability: Availability,
+    }
+);
+model!(
+    pub struct Asset {
+        pub version: u32,
+        pub id: AssetId,
+        pub filename: String,
+        pub taken_at: i64,
+        pub resource: Resource,
+        pub edit: EditState,
+    }
+);
+impl Asset {
+    pub fn new(filename: String, taken_at: i64, resource: Resource) -> Self {
+        Self {
+            version: SCHEMA_VERSION,
+            id: AssetId::new_v4(),
+            filename,
+            taken_at,
+            resource,
+            edit: EditState::default(),
+        }
+    }
+}
+model!(
+    #[derive(Copy)]
+    pub struct NormalizedRect {
+        pub x: f64,
+        pub y: f64,
+        pub w: f64,
+        pub h: f64,
+    }
+);
+impl Default for NormalizedRect {
+    fn default() -> Self {
+        Self {
+            x: 0.,
+            y: 0.,
+            w: 1.,
+            h: 1.,
+        }
+    }
+}
+impl NormalizedRect {
+    pub fn validate(self) -> Result<()> {
+        if self.x >= 0.
+            && self.y >= 0.
+            && self.w > 0.
+            && self.h > 0.
+            && self.x + self.w <= 1.
+            && self.y + self.h <= 1.
+        {
+            Ok(())
+        } else {
+            Err(PikaError::Invalid("裁切越界"))
+        }
+    }
+}
+pub fn rotate_crop_cw90(r: NormalizedRect) -> NormalizedRect {
+    NormalizedRect {
+        x: (1. - r.y - r.h).max(0.),
+        y: r.x,
+        w: r.h,
+        h: r.w,
+    }
+}
+model!(
+    #[derive(Default)]
+    pub struct EditState {
+        pub rotation_deg: u16,
+        pub exif_oriented: bool,
+        pub crop: NormalizedRect,
+        pub rating: u8,
+        pub flag: i8,
+        pub queued: bool,
+    }
+);
+impl EditState {
+    pub fn validate(&self) -> Result<()> {
+        if !matches!(self.rotation_deg, 0 | 90 | 180 | 270)
+            || self.rating > 5
+            || !(-1..=1).contains(&self.flag)
+        {
+            return Err(PikaError::Invalid("旋转角度、星级或旗标"));
+        }
+        self.crop.validate()
+    }
+}
+choices!(
+    BorderType,
+    "kebab-case",
+    None,
+    Solid,
+    Polaroid,
+    Film,
+    Poster,
+    Floating,
+    Torn,
+    FilmScan,
+    Brand,
+    Travel,
+    Journey,
+    CameraFlip,
+    FujiRecipe,
+    Popout
+);
+choices!(
+    CollageLayout,
+    "kebab-case",
+    Auto,
+    Grid,
+    Masonry,
+    Strip,
+    Freeform,
+    Magazine,
+    BackdropStrip
+);
+choices!(ColorSpace, "kebab-case", Srgb, DisplayP3);
+choices!(ExportFormat, "lowercase", Jpg, Png, Webp);
+model!(
+    #[derive(Default)]
+    pub struct CaptionOptions {
+        pub enabled: bool,
+        pub text: String,
+    }
+);
+model!(
+    #[derive(Default)]
+    pub struct WatermarkOptions {
+        pub text: String,
+        pub opacity: u8,
+        #[serde(default)]
+        pub outside: bool,
+    }
+);
+model!(
+    pub struct BorderSpec {
+        pub version: u32,
+        pub kind: BorderType,
+        /// 相对源图短边，范围 0..=100。
+        pub width_percent: f64,
+        pub color_rgba: [u8; 4],
+        pub bottom_ratio: f64,
+        pub caption: CaptionOptions,
+        pub watermark: WatermarkOptions,
+        #[serde(default)]
+        pub style: FrameStyle,
+    }
+);
+impl Default for BorderSpec {
+    fn default() -> Self {
+        Self {
+            version: SCHEMA_VERSION,
+            kind: BorderType::None,
+            width_percent: 8.,
+            color_rgba: [255; 4],
+            bottom_ratio: 2.2,
+            caption: Default::default(),
+            watermark: Default::default(),
+            style: Default::default(),
+        }
+    }
+}
+model!(
+    #[derive(Copy)]
+    pub struct PixelRect {
+        pub x: u32,
+        pub y: u32,
+        pub w: u32,
+        pub h: u32,
+    }
+);
+model!(
+    pub struct RenderPlan {
+        pub canvas_width: u32,
+        pub canvas_height: u32,
+        pub photo: PixelRect,
+        pub caption: Option<PixelRect>,
+        pub margin_px: u32,
+        pub bottom_px: u32,
+    }
+);
+model!(
+    pub struct ExportOptions {
+        pub version: u32,
+        pub format: ExportFormat,
+        pub color_space: ColorSpace,
+        pub jpeg_quality: u8,
+        /// 0 表示不限制，其他值约束含边框画布，不放大。
+        pub target_long_edge: u32,
+    }
+);
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            version: SCHEMA_VERSION,
+            format: ExportFormat::Jpg,
+            color_space: ColorSpace::Srgb,
+            jpeg_quality: 92,
+            target_long_edge: 0,
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn crop_roundtrip() {
+        let r = NormalizedRect {
+            x: 0.125,
+            y: 0.25,
+            w: 0.5,
+            h: 0.625,
+        };
+        let mut a = rotate_crop_cw90(r);
+        assert_eq!(
+            a,
+            NormalizedRect {
+                x: 0.125,
+                y: 0.125,
+                w: 0.625,
+                h: 0.5
+            }
+        );
+        for _ in 0..3 {
+            a = rotate_crop_cw90(a)
+        }
+        assert_eq!(a, r)
+    }
+    #[test]
+    fn reject_invalid() {
+        for x in [f64::NAN, -1., 0.1] {
+            assert!(NormalizedRect {
+                x,
+                ..Default::default()
+            }
+            .validate()
+            .is_err())
+        }
+        assert!(EditState {
+            rotation_deg: 45,
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+    }
+}
+
+model!(
+    pub struct CollageSpec {
+        pub layout: CollageLayout,
+        pub vertical: bool,
+        pub long_edge: u32,
+        pub margin: u32,
+        pub gap: u32,
+        pub background: [u8; 4],
+        #[serde(default)]
+        pub layers: Vec<Layer>,
+        #[serde(default)]
+        pub aspects: Vec<f64>,
+    }
+);
+model!(
+    pub struct CollagePlan {
+        pub width: u32,
+        pub height: u32,
+        pub cells: Vec<PixelRect>,
+    }
+);
+model!(
+    #[derive(Default)]
+    pub struct FrameStyle {
+        pub brand: Option<String>,
+        pub font_path: Option<String>,
+        pub watermark_png: Option<String>,
+        pub watermark_left: bool,
+        pub date: Option<String>,
+        pub recipe: Option<String>,
+        pub parameters: Option<String>,
+        pub film120: bool,
+        pub phone: bool,
+        pub body_png: Option<String>,
+        pub mask_png: Option<String>,
+        pub zoom: Option<f64>,
+        pub pan_x: f64,
+        pub pan_y: f64,
+    }
+);
+model!(
+    pub struct Layer {
+        pub x: f64,
+        pub y: f64,
+        pub scale: f64,
+        pub degrees: f64,
+    }
+);

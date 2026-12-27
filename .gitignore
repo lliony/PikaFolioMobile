@@ -1,0 +1,30 @@
+# macOS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Rust
+target/
+**/*.rs.bk
+
+# iOS / Xcode
+apps/ios/.build/
+apps/ios/DerivedData/
+apps/ios/*.xcodeproj/xcuserdata/
+apps/ios/*.xcworkspace/xcuserdata/
+*.xcuserstate
+
+# Android / Gradle
+apps/android/.gradle/
+apps/android/build/
+apps/android/**/build/
+apps/android/local.properties
+*.apk
+*.aab
+*.jks
+
+# Design demos intermediate screenshots
+design-demos/polish/
+design-demos/dir-*.html
+design-demos/curatorial-studio-final.html
