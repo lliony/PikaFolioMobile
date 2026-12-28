@@ -1,7 +1,13 @@
 import { Photo, Style, Rect, Layout, params } from './types'
-import { aspect, geometry } from './geometry'
+import { aspect, geometry, devicePlacement } from './geometry'
 import { layout, Layer } from './collage'
 import { day } from './naming'
+import { Family, ScreenRect } from './deviceRegistry'
+export interface DeviceLayer {
+  image: Bitmap
+  family: Family
+  rect: ScreenRect
+}
 export interface Bitmap {
   width: number
   height: number
@@ -90,7 +96,15 @@ function shadow(c: Pen, b: Rect, scale: number) {
   c.fillRect(b.x, b.y, b.w, b.h)
   c.restore()
 }
-export function render(c: Pen, s: Scene, images: Bitmap[], scale: number, logo?: Bitmap, png?: Bitmap) {
+export function render(
+  c: Pen,
+  s: Scene,
+  images: Bitmap[],
+  scale: number,
+  logo?: Bitmap,
+  png?: Bitmap,
+  device?: DeviceLayer,
+) {
   const { style: t, photos } = s,
     p = photos[0],
     m = p.meta,
@@ -154,8 +168,24 @@ export function render(c: Pen, s: Scene, images: Bitmap[], scale: number, logo?:
     c.lineTo(0, 0)
     c.fill()
   }
+  const body = f === 'camera-flip' && device ? devicePlacement(b, device.image, device.rect) : undefined
+  const area = body?.screen || b
+  function drawBody() {
+    if (!body || !device) return
+    const { x, y, w, h } = body.frame
+    c.save()
+    c.translate(x + w / 2, y + h / 2)
+    if (body.rotate270) c.rotate(-Math.PI / 2)
+    const [iw, ih] = body.rotate270 ? [h, w] : [w, h]
+    c.drawImage(device.image, -iw / 2, -ih / 2, iw, ih)
+    c.restore()
+  }
+  if (device?.family === 'camera') drawBody()
   c.save()
-  if (f === 'journey' || f === 'camera-flip') {
+  if (body) {
+    box(c, area, body.radius)
+    c.clip()
+  } else if (f === 'journey' || f === 'camera-flip') {
     box(c, b, f === 'journey' ? 140 : 24)
     c.clip()
   }
@@ -168,10 +198,16 @@ export function render(c: Pen, s: Scene, images: Bitmap[], scale: number, logo?:
   }
   if (grid) {
     c.beginPath()
-    c.rect(b.x, b.y, b.w, b.h)
+    c.rect(area.x, area.y, area.w, area.h)
     c.clip()
-    c.translate(b.x, b.y)
-    c.scale(b.w / grid.width, b.h / grid.height)
+    if (body) {
+      const k = Math.max(area.w / grid.width, area.h / grid.height)
+      c.translate(area.x + (area.w - grid.width * k) / 2, area.y + (area.h - grid.height * k) / 2)
+      c.scale(k, k)
+    } else {
+      c.translate(b.x, b.y)
+      c.scale(b.w / grid.width, b.h / grid.height)
+    }
     grid.cells
       .map((cell, i) => ({ cell, i }))
       .sort((a, b) => a.cell.z - b.cell.z)
@@ -184,8 +220,9 @@ export function render(c: Pen, s: Scene, images: Bitmap[], scale: number, logo?:
         paintPhoto(c, photos[i], images[i], rect)
         c.restore()
       })
-  } else paintPhoto(c, p, images[0], b, f === 'journey' ? t.zoom : 1)
+  } else paintPhoto(c, p, images[0], area, f === 'journey' ? t.zoom : 1)
   c.restore()
+  if (device?.family === 'phone') drawBody()
   c.fillStyle = color
   c.strokeStyle = color
   c.lineWidth = 2
@@ -202,7 +239,8 @@ export function render(c: Pen, s: Scene, images: Bitmap[], scale: number, logo?:
       text('P I K A   /   ' + t.scan, 70, 25, 21, 180)
     }
   }
-  if (f === 'camera-flip') {
+  if (body && t.device && t.device !== 'Pika X') text(t.device, 45, 45, 28, 470)
+  if (f === 'camera-flip' && !body) {
     text(t.device, 45, 45, 28, 470)
     for (const x of [850, 910, 965]) {
       c.beginPath()

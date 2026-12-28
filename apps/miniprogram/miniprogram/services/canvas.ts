@@ -1,4 +1,5 @@
-import { Bitmap, Scene, Pen, plan, render } from '../core/canvasRenderer'
+import { deviceSource } from './deviceBodies'
+import { DeviceLayer, Bitmap, Scene, Pen, plan, render } from '../core/canvasRenderer'
 import { brandData } from '../core/brands'
 import { dhash } from '../core/burst'
 export type Canvas = WechatMiniprogram.Canvas
@@ -37,6 +38,15 @@ export function previewSize(ratio: number) {
   const limit = Math.min(1440, Math.ceil(Math.max(width, height) * w.pixelRatio))
   return { stageHeight, width, height, limit }
 }
+let cached: { path: string; layer: DeviceLayer } | undefined
+async function bodyLayer(c: Canvas, s: Scene) {
+  if (s.style.frame !== 'camera-flip') return
+  const { path, body } = deviceSource(s.photos[0].meta.model, s.style.deviceView)
+  if (cached?.path === path) return cached.layer
+  const layer = { image: await load(c, path), rect: body.rect, family: body.family }
+  cached = { path, layer }
+  return layer
+}
 export async function draw(c: Canvas, s: Scene, limit: number, current = () => true) {
   const logo = brandData(s.style.brand || s.photos[0].meta.make || '')
   const images: Bitmap[] = []
@@ -58,12 +68,14 @@ export async function draw(c: Canvas, s: Scene, limit: number, current = () => t
   const brand = logo ? await load(c, logo.image) : undefined,
     mark = s.style.png ? await load(c, s.style.png) : undefined
   if (!current()) return
+  const device = await bodyLayer(c, s)
+  if (!current()) return
   const h = plan(s).height,
     scale = limit / Math.max(1000, h)
   c.width = Math.max(1, Math.round(1000 * scale))
   c.height = Math.max(1, Math.round(h * scale))
   const repaint = (layers: Scene['layers']) =>
-    render(c.getContext('2d') as unknown as Pen, { ...s, layers }, images, scale, brand, mark)
+    render(c.getContext('2d') as unknown as Pen, { ...s, layers }, images, scale, brand, mark, device)
   repaint(s.layers)
   return repaint
 }

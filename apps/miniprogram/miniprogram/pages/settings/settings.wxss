@@ -1,3 +1,6 @@
 .panel .note {
   line-height: 1.9;
 }
+.meter { margin: 30rpx 0 12rpx; background: var(--sub); border-radius: 999rpx; overflow: hidden; }
+.meter view { height: 12rpx; background: var(--accent); }
+.version { text-align: center; }

@@ -1,4 +1,6 @@
-import { db, queue, inset, theme, Tap, Input, ds, prompt, toast } from '../../services/store'
+import { views, resolveDevice } from '../../core/deviceRegistry'
+import { availableBodies } from '../../services/deviceBodies'
+import { open, db, queue, inset, theme, Tap, Input, ds, prompt, toast } from '../../services/store'
 import { node, draw, output, previewSize } from '../../services/canvas'
 import {
   choose,
@@ -76,6 +78,11 @@ Page({
     results: [] as string[],
     total: 0,
     frameName: '',
+    bodyNames: [] as string[],
+    bodyLabels: [] as string[],
+    bodyIndex: 0,
+    bodyLabel: '',
+    missing: '',
     moving: -1,
   },
   onShow() {
@@ -178,7 +185,36 @@ Page({
     if (!p) return
     const override = !this.data.mode && !!p.override,
       t = override ? p.override! : db.state.style
+    if (t.frame === 'camera-flip') {
+      try {
+        const local = availableBodies()
+        const choices = [...local.filter((b) => b.isCustom), ...views]
+        const { label, missing } = resolveDevice(
+          (this.data.mode ? this.data.list[0] : p).meta.model,
+          t.deviceView,
+          local,
+        )
+        this.setData({
+          bodyNames: ['', ...choices.map((v) => v.name)],
+          bodyLabels: [
+            '自动识别',
+            ...choices.map((v) => v.label + (local.some((b) => b.name === v.name) ? ' · 已装' : '')),
+          ],
+          bodyIndex: choices.findIndex((v) => v.name === t.deviceView) + 1,
+          bodyLabel: (t.deviceView ? '' : '自动 · ') + label,
+          missing,
+        })
+      } catch {
+        toast('设备索引异常，请检查素材库')
+      }
+    }
     this.setData({ t, override, frameName: frames[t.frame] }, () => this.preview())
+  },
+  selectBody(e: Input) {
+    this.edit({ deviceView: this.data.bodyNames[+e.detail.value] })
+  },
+  importBody() {
+    open('devices', this.data.missing)
   },
   async preview() {
     repaint = undefined

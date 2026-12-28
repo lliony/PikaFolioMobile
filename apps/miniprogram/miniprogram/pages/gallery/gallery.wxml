@@ -9,9 +9,6 @@
     <button class="circle" aria-label="快传" bindtap="go" data-page="quick">
       <image class="icon" src="/icons/sync.svg"/>
     </button>
-    <button class="circle" aria-label="设置" bindtap="go" data-page="settings">
-      <image class="icon" src="/icons/settings.svg"/>
-    </button>
     <button bindtap="multi">{{multi?'完成':'多选'}}</button>
   </view>
   <view class="row search">
