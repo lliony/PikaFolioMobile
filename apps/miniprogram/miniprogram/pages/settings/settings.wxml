@@ -6,8 +6,13 @@
     <view class="heading">设置与诊断</view>
   </view>
   <view class="panel">
-    <view class="serif">PikaFolio</view>
-    <view class="note">微信小程序 · 1.0.0 · {{count}} 张作品</view>
+    <view class="row">
+      <image class="app-icon-lg" src="/icons/app-icon.svg" aria-label="PikaFolio"/>
+      <view class="grow">
+        <view class="serif">PikaFolio</view>
+        <view class="note">微信小程序 · 1.0.0 · {{count}} 张作品</view>
+      </view>
+    </view>
     <view class="between section">
       外观
       <button class="primary" bindtap="toggle">{{theme==='dark'?'黑曜香槟':'白纸古铜'}} · 切换</button>

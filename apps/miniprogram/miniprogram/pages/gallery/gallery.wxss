@@ -1,5 +1,5 @@
 .mast { gap: 10rpx; }
-.mast .serif { font-size: 48rpx; }
+.mast .serif { font-size: 40rpx; line-height: 1.05; }
 .mast .icon, .search .icon { width: 34rpx; height: 34rpx; }
 .mast button:not([size]) { min-height: 68rpx; }
 .search {

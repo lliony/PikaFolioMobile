@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import coil.compose.AsyncImage
 import com.pikafolio.mobile.media.*
@@ -158,10 +159,10 @@ fun GalleryScreen(
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            AsyncImage(LocalContext.current.applicationInfo.icon, null, Modifier.size(34.dp).clip(CircleShape))
+            AsyncImage(LocalContext.current.applicationInfo.icon, null, Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)))
             Column(Modifier.weight(1f).padding(start = 8.dp).clickable(onClick = switchSource)) {
-                Text("PikaFolio", fontFamily = FontFamily.Serif, fontSize = 23.sp, color = c.text, fontWeight = FontWeight.SemiBold)
-                Text("${if (device) "系统相册" else "示例画册"} · ${photos.size} 张", color = c.secondary, fontSize = 12.sp)
+                Text("PikaFolio", style = MaterialTheme.typography.headlineSmall, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${if (device) "系统相册" else "示例画册"} · ${photos.size} 张", color = c.secondary, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton({ state.enqueue(chosenPhotos) }) {
                 Box {
@@ -212,7 +213,7 @@ fun GalleryScreen(
                 visible.groupBy { if (state.timeline) it.day else null }.forEach { (date, group) ->
                     if (date != null) item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("%02d".format(date.dayOfMonth), fontSize = 42.sp, fontFamily = FontFamily.Serif, color = c.text)
+                            Text("%02d".format(date.dayOfMonth), style = MaterialTheme.typography.displaySmall, color = c.text)
                             Text("${date.year} 年 ${date.monthValue} 月", Modifier.padding(start = 10.dp), fontSize = 13.sp, color = c.secondary)
                             Spacer(Modifier.weight(1f))
                             Text(group.first().location, fontSize = 13.sp, color = c.secondary)

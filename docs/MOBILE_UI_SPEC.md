@@ -24,11 +24,11 @@
 | `keep` | `#087650` | `#6CD3A1` | 留旗状态（与旗帜图标协同） |
 | `reject` | `#C73933` | `#FF817A` | 弃旗状态（与叉号图标协同） |
 
-### 排版系统
-- **品牌字标与日期大字**：`Fraunces 600` / 衬线体（仅用于 `PikaFolio` 字标、拍摄日大号日期与海报/拍立得画框）。
-- **界面正文**：iOS `SF Pro Text` / `PingFang SC`；Android `Roboto` / `Noto Sans CJK`。
-- **EXIF 与参数数值**：等宽字体（`SF Mono` / `JetBrains Mono`）开启 `tabular-nums`。
-- **图标规范**：统一 `1.5–1.8px` 线性矢量图标，严禁使用 Emoji 充当 UI 图标。
+### 排版系统（中英文混排规范）
+- **品牌字标与日期大字（衬线）**：iOS `New York` / `Songti SC`；Android `Noto Serif`（`FontFamily.Serif`，顶栏品牌 `18sp/20sp` 严格不超过 `36dp` 应用图标高度）；微信小程序 `"New York", "Iowan Old Style", "Songti SC", "Noto Serif CJK SC", Georgia, serif`（顶栏品牌 `40rpx` 配 `56rpx` 圆角方标）。
+- **界面正文与弹窗标题（无衬线）**：iOS `SF Pro Text` / `PingFang SC`；Android `Roboto` / `Noto Sans CJK SC`（`PikaTypography`：`titleLarge 17sp`、`titleMedium 15sp`、`bodyLarge 14sp`）；微信小程序 `SF Pro Text` / `PingFang SC` / `HarmonyOS Sans SC` / `MiSans` / `Noto Sans CJK SC`。
+- **EXIF 与参数数值（等宽）**：iOS `SF Mono`、Android `Roboto Mono`（`fontFeatureSettings = "tnum"`）、微信小程序 `SF Mono` / `JetBrains Mono` / `Menlo`，统一开启 `tabular-nums`。
+- **图标规范**：统一 `1.5–1.8px` 线性矢量图标，严禁使用 Emoji 充当 UI 图标；三端统一采用深黑曜石圆角方底 + 6 叶香槟金光圈应用图标。
 
 ---
 
@@ -48,9 +48,10 @@
 
 ## 3. 信息架构与三屏核心交互（已拍板）
 
-### 3.1 主导航：2 个 Tab（悬浮全胶囊岛）
-- 底部常驻悬浮 2-Tab 全胶囊岛：**「图库」** 与 **「导出（带队列计数徽章）」**，内部带同心全胶囊弹性滑块。
-- 数据源/虚拟集合切换与主题设置从图库顶栏进入。
+### 3.1 主导航：3 个 Tab（悬浮全胶囊岛）
+- 底部常驻悬浮 3-Tab 全胶囊岛：**「图库」**、**「导出（带队列计数徽章）」** 与 **「设置」**，内部带同心全胶囊弹性滑块；窄屏（320px）下自动紧凑排布不挤压徽章。
+- 图库顶栏不再重复放置设置齿轮，保持极简；进入暗房查焦或「设备边框素材库」等二级页面时自动隐藏底岛。
+- 「设置」主 Tab 承载外观主题切换、**设备边框素材库**（已装管理 / 品牌目录 / `.pikabodies` 批量导入与备份 / 单机 PNG 与 `screenRect` 标定 / 自定义私有机身）、局域网快传、缓存清理、脱敏诊断与开源商标声明；导出页设备缺件时支持一键直达对应机型导入。
 
 ### 3.2 屏 1：画册图库（Gallery）
 - 紧凑顶栏（品牌图标 + 标题 + 副标计数 + 全胶囊「多选」）。

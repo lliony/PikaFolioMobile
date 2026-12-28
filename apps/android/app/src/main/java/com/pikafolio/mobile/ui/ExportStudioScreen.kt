@@ -321,7 +321,7 @@ fun ExportStudioScreen(
         }
     }
     if (all) StudioSheet({ all = false }) {
-        Text("全部边框  ·  14", color = c.text, fontSize = 20.sp)
+        Text("全部边框  ·  14", style = MaterialTheme.typography.titleLarge, color = c.text)
 
         names.indices.chunked(4).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -502,7 +502,7 @@ private fun OutputSheet(draft: StudioDraft, queue: List<Photo>, layers: List<Lay
     var template by draft.template
     var status by remember { mutableStateOf("") }
     StudioSheet({ if (!running) dismiss() }) {
-        Text("输出设置",fontSize = 21.sp)
+        Text("输出设置", style = MaterialTheme.typography.titleLarge, color = Pika.current.text)
         if (done == 0 && !running) {
             Rail {
                 Capsule("小红书 · 2048px · P3") { edge = 2048; p3 = true; adobe = false }

@@ -19,7 +19,7 @@ import uniffi.pika_core.OrderBy
 @Composable
 fun CropSheet(photo: Photo, update: (Photo) -> Unit, close: () -> Unit) {
     StudioSheet(close) {
-        Text("居中裁切",fontSize = 20.sp)
+        Text("居中裁切", style = MaterialTheme.typography.titleLarge)
         cropRatios.entries.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { (label,ratio) ->
@@ -136,7 +136,7 @@ fun SettingsSheet(state: StudioState, dark: Boolean, theme: () -> Unit, close: (
     var feedback by remember { mutableStateOf("") }
     var license by remember { mutableStateOf("") }
     StudioSheet(close) {
-        Text("设置与关于",fontSize = 22.sp)
+        Text("设置与关于", style = MaterialTheme.typography.titleLarge)
         Text("PikaFolio  1.0.0",color = Pika.current.secondary)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("深色主题",Modifier.weight(1f))
@@ -172,9 +172,9 @@ fun SettingsSheet(state: StudioState, dark: Boolean, theme: () -> Unit, close: (
         }
         if (feedback.isNotEmpty()) Text(feedback)
         HorizontalDivider()
-        Text("隐私",fontSize = 18.sp)
+        Text("隐私", style = MaterialTheme.typography.titleMedium)
         Text("照片在本机处理。仅在主动快传时发送所选文件。导出时关闭「保留 EXIF」可移除拍摄信息与位置，画面中的信息条需单独关闭。")
-        Text("开源许可",fontSize = 18.sp)
+        Text("开源许可", style = MaterialTheme.typography.titleMedium)
         listOf("Rust-Licenses.txt" to "Rust 依赖与许可证", "OFL.txt" to "Lato 字体 · SIL OFL 1.1").forEach { (file,title) ->
             TextButton({ license = if (license == file) "" else file }) { Text(title) }
             if (license == file) Text(remember(file) {

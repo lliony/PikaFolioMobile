@@ -85,6 +85,17 @@ public enum PikaRadius {
     public static let filmstrip: CGFloat = 10
 }
 
+/// 统一中英文字体排版系统（New York 衬线 + SF Pro / PingFang SC 正文 + SF Mono 等宽参数）
+public enum PikaTypography {
+    public static let brand = Font.system(size: 19, weight: .semibold, design: .serif)
+    public static let dateDay = Font.system(size: 32, weight: .semibold, design: .serif)
+    public static let sheetTitle = Font.system(size: 17, weight: .semibold, design: .default)
+    public static let sectionTitle = Font.system(size: 15, weight: .semibold, design: .default)
+    public static let body = Font.system(size: 14, weight: .regular, design: .default)
+    public static let caption = Font.system(size: 12, weight: .regular, design: .default)
+    public static let mono = Font.system(size: 11, weight: .medium, design: .monospaced)
+}
+
 public extension Color {
     init(hex: UInt32, alpha: Double = 1.0) {
         let r = Double((hex >> 16) & 0xFF) / 255.0

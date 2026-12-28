@@ -99,6 +99,11 @@ export function render(c: Pen, s: Scene, images: Bitmap[], scale: number, logo?:
   const paper = ['film', 'film-scan', 'camera-flip'].includes(f) ? '#191919' : t.paper
   const color = ink(paper),
     date = m.date?.slice(0, 10).replace(/:/g, '-') || day(p.time)
+  const FONTS: Record<string, string> = {
+    'sans-serif': '-apple-system, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", sans-serif',
+    serif: '"New York", "Songti SC", "Noto Serif CJK SC", Georgia, serif',
+    monospace: '"SF Mono", Menlo, Consolas, "PingFang SC", monospace',
+  }
   function text(
     value: string,
     x: number,
@@ -108,7 +113,8 @@ export function render(c: Pen, s: Scene, images: Bitmap[], scale: number, logo?:
     align = 'left',
     font = 'sans-serif',
   ) {
-    c.font = size + 'px ' + font
+    const family = FONTS[font] || font
+    c.font = size + 'px ' + family
     c.textBaseline = 'middle'
     c.textAlign = align
     c.fillText(value, x, y, max)

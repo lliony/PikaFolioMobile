@@ -1,6 +1,10 @@
 page {
-  font-family: -apple-system, "PingFang SC", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-serif: "New York", "Iowan Old Style", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
+  --font-mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace;
+  font-family: var(--font-sans);
   font-size: 26rpx;
+  -webkit-font-smoothing: antialiased;
   background: #101112;
 }
 .light {
@@ -63,23 +67,38 @@ button,
   white-space: nowrap;
 }
 .serif {
-  font:
-    600 50rpx/1.15 Georgia,
-    serif;
-  letter-spacing: -2rpx;
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: 44rpx;
+  line-height: 1.12;
+  letter-spacing: -1.5rpx;
 }
 .heading {
+  font-family: var(--font-sans);
   font-weight: 600;
-  font-size: 34rpx;
+  font-size: 32rpx;
+  line-height: 1.25;
 }
 .note {
   font-size: 23rpx;
   color: var(--muted);
-  line-height: 1.6;
+  line-height: 1.55;
 }
 .mono {
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+.app-icon {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 14rpx;
+  flex-shrink: 0;
+}
+.app-icon-lg {
+  width: 84rpx;
+  height: 84rpx;
+  border-radius: 20rpx;
+  flex-shrink: 0;
 }
 .section {
   margin: 28rpx 0 18rpx;

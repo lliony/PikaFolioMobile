@@ -1,5 +1,6 @@
 <view class="screen {{theme}}" style="padding-top:{{top}}px">
   <view class="row mast">
+    <image class="app-icon" src="/icons/app-icon.svg" aria-label="PikaFolio"/>
     <text class="serif">PikaFolio</text>
     <text class="grow note">{{total}} 张</text>
     <button class="circle" aria-label="从相册导入" bindtap="album">
