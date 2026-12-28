@@ -185,7 +185,6 @@ struct SettingsView: View {
     @Bindable var store: PikaStore
     @State private var feedback = ""
     @Environment(DeviceLibrary.self) private var devices
-    @State private var quick = false
 
     var body: some View {
         NavigationStack {
@@ -202,7 +201,6 @@ struct SettingsView: View {
                     }.buttonStyle(.plain)
                 }
                 Section {
-                    Button("局域网快传", systemImage: "arrow.left.arrow.right") { quick = true }
                     Button("清理预览与临时导出") {
                         Task {
                             do {
@@ -254,7 +252,6 @@ struct SettingsView: View {
             }.navigationTitle("设置")
                 .scrollContentBackground(.hidden).background(store.palette.bg)
                 .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 70) }
-                .sheet(isPresented: $quick) { QuickTransferView(store: store) }
         }.tint(store.palette.accent).preferredColorScheme(store.themeMode == .dark ? .dark : .light)
     }
 }

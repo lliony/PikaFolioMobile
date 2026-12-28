@@ -54,7 +54,7 @@ fun rememberPhoto(photo: Photo): State<Result<Bitmap>?> {
 }
 
 @Composable
-fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, quick: () -> Unit, select: (Photo) -> Unit, close: () -> Unit) {
+fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select: (Photo) -> Unit, close: () -> Unit) {
     BackHandler(onBack = close)
     val c = Pika.current
     var immersive by remember { mutableStateOf(false) }
@@ -68,7 +68,7 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, quick: 
     val current = photos.indexOf(p)
     val strip = rememberLazyListState()
     LaunchedEffect(current) { strip.scrollToItem(current.coerceAtLeast(0)) }
-    Column(Modifier.fillMaxSize().background(c.stage).safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding()) {
         AnimatedVisibility(!immersive) {
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Capsule("返回", onClick = close)
@@ -76,7 +76,6 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, quick: 
                 Text(p.name, color = c.text, fontSize = 13.sp, maxLines = 1)
                 Text("${current+1} / ${photos.size}", color = c.secondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
             }
-            IconButton(quick) { Icon(Icons.Outlined.SwapHoriz,"快传",tint = c.accent) }
             if (p.kind != "video") Capsule(if (p.queued) "✓ 待导出" else "加入导出", selected = p.queued) { update(p.copy(queued = !p.queued)) }
         }
         }
@@ -182,28 +181,42 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, quick: 
             }
             Histogram(bitmap)
         }
-        if (p.kind != "video") Rail {
-            Row(Modifier.background(c.surface,Pill)) {
+        if (p.kind != "video") Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                Modifier.height(34.dp).background(c.surface, Pill).border(1.dp, c.elevated, Pill).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 (1..5).forEach { rating ->
                     Icon(if (rating <= p.rating) Icons.Outlined.Star else Icons.Outlined.StarBorder, "$rating 星",
-                        Modifier.clickable { update(p.copy(rating = if (rating == p.rating) 0 else rating)) }.padding(5.dp).size(20.dp), c.accent)
+                        Modifier.clip(CircleShape).clickable { update(p.copy(rating = if (rating == p.rating) 0 else rating)) }.padding(3.dp).size(16.dp), c.accent)
                 }
             }
             val icons = listOf(Icons.Outlined.Flag, Icons.Outlined.Close, Icons.AutoMirrored.Outlined.RotateRight,
                 Icons.Outlined.Crop, Icons.Outlined.Compare, Icons.Outlined.Info)
+            val labels = listOf("留旗","弃旗","旋转","居中裁切","照片对比","拍摄信息")
             icons.forEachIndexed { i, icon ->
                 val active = listOf(p.flag==1,p.flag == -1,p.rotation!=0,p.crop != fullCrop(),compare,info)[i]
                 val tint = when (i) { 0 -> c.keep; 1 -> c.reject; else -> c.accent }
-                IconButton({
-                    when (i) {
-                        0,1 -> update(p.copy(flag = if (active) 0 else if (i == 0) 1 else -1))
-                        2 -> update(p.rotated())
-                        3 -> cropping = true
-                        4 -> compare = !compare
-                        else -> info = !info
-                    }
-                }, Modifier.size(40.dp).background(c.surface,CircleShape).border(1.dp,if (active) tint else c.elevated,CircleShape)) {
-                    Icon(icon,listOf("留旗","弃旗","旋转","居中裁切","照片对比","拍摄信息")[i], Modifier.size(19.dp), if (active) tint else c.text)
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).background(c.surface)
+                        .border(1.dp, if (active) tint else c.elevated, CircleShape)
+                        .clickable {
+                            when (i) {
+                                0,1 -> update(p.copy(flag = if (active) 0 else if (i == 0) 1 else -1))
+                                2 -> update(p.rotated())
+                                3 -> cropping = true
+                                4 -> compare = !compare
+                                else -> info = !info
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, labels[i], Modifier.size(16.dp), if (active) tint else c.text)
                 }
             }
         }

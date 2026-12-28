@@ -1,4 +1,4 @@
-<view class="screen dark viewer" style="padding-top:{{top}}px">
+<view class="screen {{theme}} viewer" style="padding-top:{{top}}px">
   <view class="row viewerHead" wx:if="{{!hide}}">
     <button class="circle" bindtap="back" aria-label="返回">
       <image class="icon" src="/icons/back.svg"/>

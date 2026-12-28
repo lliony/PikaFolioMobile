@@ -257,9 +257,7 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
     if (state.sheet) QuickTransferSheet(state) { state.sheet = false }
     val current = photos.firstOrNull { it.uri == viewing }
     if (current != null) {
-        PikaTheme(true) {
-            ViewerScreen(current, photos, update, { state.enqueue(listOf(current)) }, { viewing = it.uri }, { viewing = null })
-        }
+        ViewerScreen(current, photos, update, { viewing = it.uri }, { viewing = null })
         return
     }
     val c = Pika.current

@@ -67,7 +67,4 @@ Page({
   manage() {
     open('devices')
   },
-  quick() {
-    open('quick')
-  },
 })

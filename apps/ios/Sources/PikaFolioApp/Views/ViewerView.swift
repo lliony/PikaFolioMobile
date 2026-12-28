@@ -11,7 +11,6 @@ public struct ViewerView: View {
     @State private var showExif = true
     @State private var immersive = false
     @GestureState private var original = false
-    @State private var quick = false
     @State private var playing = false
     let onClose: () -> Void
 
@@ -27,7 +26,8 @@ public struct ViewerView: View {
 
     public var body: some View {
         let asset = currentAsset
-        let accent = Color(hex: 0xDDBD8B)
+        let p = store.palette
+        let accent = p.accent
 
         VStack(spacing: 8) {
             if !immersive {
@@ -38,10 +38,10 @@ public struct ViewerView: View {
                         Text("画册")
                     }
                     .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(p.text)
                     .padding(.horizontal, 12)
                     .frame(height: 30)
-                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                    .background(Capsule().fill(p.surface))
                 }
                 .buttonStyle(PikaScaleButtonStyle())
 
@@ -50,19 +50,14 @@ public struct ViewerView: View {
                 VStack(spacing: 1) {
                     Text(asset.title).lineLimit(1)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(p.text)
                     Text("\(asset.filename) · \(asset.formatBadge)").lineLimit(1)
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(p.textSub)
                 }
 
                 Spacer()
 
-                Button {
-                    store.sendIDs.insert(asset.id)
-                    quick = true
-                } label: { Image(systemName: "arrow.left.arrow.right.circle").frame(width: 32,height: 40).foregroundStyle(accent) }
-                .accessibilityLabel("快传")
                 if asset.video != true {
                 Button {
                     store.toggleQueue(for: asset.id)
@@ -72,10 +67,10 @@ public struct ViewerView: View {
                         Text(asset.queuedForExport ? "待导出" : "入队")
                     }
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(asset.queuedForExport ? Color(hex: 0x141516) : .white)
+                    .foregroundStyle(asset.queuedForExport ? p.accentText : p.text)
                     .padding(.horizontal, 12)
                     .frame(height: 30)
-                    .background(Capsule().fill(asset.queuedForExport ? accent : Color.white.opacity(0.12)))
+                    .background(Capsule().fill(asset.queuedForExport ? accent : p.surface))
                 }
                 .buttonStyle(PikaScaleButtonStyle())
                 }
@@ -135,10 +130,10 @@ public struct ViewerView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(asset.exif.camera)
                             .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(p.text)
                         Text("\(asset.exif.lens) · \(asset.exif.aperture) · \(asset.exif.shutter) · \(asset.exif.iso)")
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.68))
+                            .foregroundStyle(p.textSub)
                             .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
@@ -149,8 +144,8 @@ public struct ViewerView: View {
                 .padding(.vertical, 8)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white.opacity(0.06))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+                        .fill(p.surface)
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.hairline))
                 )
                 .padding(.horizontal, 12)
             }
@@ -164,7 +159,7 @@ public struct ViewerView: View {
                         } label: {
                             Image(systemName: star <= asset.rating ? "star.fill" : "star")
                                 .font(.system(size: 12))
-                                .foregroundStyle(star <= asset.rating ? accent : .white.opacity(0.35))
+                                .foregroundStyle(star <= asset.rating ? accent : p.textSub.opacity(0.5))
                         }
                         .buttonStyle(PikaScaleButtonStyle())
                         .accessibilityLabel("评分 \(star) 星")
@@ -172,23 +167,23 @@ public struct ViewerView: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 32)
-                .background(Capsule().fill(Color.white.opacity(0.07)))
+                .background(Capsule().fill(p.surface))
 
                 Spacer()
 
-                HStack(spacing: 6) {
-                    circleTool("flag", "留旗", active: asset.flag == .picked, tint: Color(hex: 0x6CD3A1)) { store.setFlag(.picked, for: asset.id) }
-                    circleTool("xmark", "弃旗", active: asset.flag == .rejected, tint: Color(hex: 0xFF817A)) { store.setFlag(.rejected, for: asset.id) }
-                    circleTool("rotate.right", "顺时针旋转九十度", active: asset.rotationDeg != 0, tint: accent) { store.rotateCW90(for: asset.id) }
+                HStack(spacing: 8) {
+                    circleTool("flag", "留旗", active: asset.flag == .picked, tint: p.keep, palette: p) { store.setFlag(.picked, for: asset.id) }
+                    circleTool("xmark", "弃旗", active: asset.flag == .rejected, tint: p.reject, palette: p) { store.setFlag(.rejected, for: asset.id) }
+                    circleTool("rotate.right", "顺时针旋转九十度", active: asset.rotationDeg != 0, tint: accent, palette: p) { store.rotateCW90(for: asset.id) }
                     Menu {
                         CropChoices(store: store, photo: asset)
                     } label: {
                         Image(systemName: "crop").font(.system(size: 13)).frame(width: 31,height: 31)
-                            .foregroundStyle(asset.crop != .full ? accent : .white)
-                            .background(.white.opacity(0.1), in: Circle())
+                            .foregroundStyle(asset.crop != .full ? accent : p.text)
+                            .background(p.surface, in: Circle())
                     }.accessibilityLabel("裁切 · " + asset.cropLabel)
-                    circleTool("rectangle.split.2x1", "照片对比", active: showAB, tint: accent) { showAB.toggle() }
-                    circleTool("info.circle", "拍摄信息", active: showExif, tint: accent) { showExif.toggle() }
+                    circleTool("rectangle.split.2x1", "照片对比", active: showAB, tint: accent, palette: p) { showAB.toggle() }
+                    circleTool("info.circle", "拍摄信息", active: showExif, tint: accent, palette: p) { showExif.toggle() }
                 }
             }
             .padding(.horizontal, 12)
@@ -215,20 +210,19 @@ public struct ViewerView: View {
             }.frame(height: 46)
             }
         }
-        .sheet(isPresented: $quick) { QuickTransferView(store: store) }
-        .background(Color(hex: 0x101112).ignoresSafeArea())
+        .background(p.bg.ignoresSafeArea())
     }
 
-    private func circleTool(_ icon: String, _ label: String, active: Bool, tint: Color, action: @escaping () -> Void) -> some View {
+    private func circleTool(_ icon: String, _ label: String, active: Bool, tint: Color, palette p: PikaPalette, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(active ? tint : .white.opacity(0.8))
+                .foregroundStyle(active ? tint : p.text)
                 .frame(width: 31, height: 31)
                 .background(
                     Circle()
-                        .fill(active ? Color.white.opacity(0.15) : Color.white.opacity(0.06))
-                        .overlay(Circle().strokeBorder(active ? tint : Color.white.opacity(0.10), lineWidth: 1))
+                        .fill(active ? tint.opacity(0.16) : p.surface)
+                        .overlay(Circle().strokeBorder(active ? tint : p.hairline, lineWidth: 1))
                 )
         }
         .buttonStyle(PikaScaleButtonStyle())

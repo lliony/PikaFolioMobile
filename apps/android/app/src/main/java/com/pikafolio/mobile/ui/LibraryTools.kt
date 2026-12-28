@@ -138,14 +138,13 @@ fun SettingsScreen(state: StudioState, dark: Boolean, theme: () -> Unit) {
     var license by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("设置",style = PikaTypography.displaySmall)
-        Text("PikaFolio  1.0.0",color = Pika.current.secondary)
+        Text("设置", style = PikaTypography.displaySmall, color = Pika.current.text)
+        Text("PikaFolio  1.0.0", color = Pika.current.secondary)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("深色主题",Modifier.weight(1f))
+            Text("深色主题", Modifier.weight(1f), color = Pika.current.text)
             Switch(dark,{ theme() })
         }
         DeviceCard(state)
-        Capsule("局域网快传") { state.sheet = true }
         var summary by remember { mutableStateOf("") }
         Capsule("运行诊断与日志", selected = summary.isNotEmpty()) {
             summary = if (summary.isNotEmpty()) "" else runCatching { state.catalog?.diagnosticSummary() }.getOrNull() ?: "图库暂不可用"
@@ -176,10 +175,10 @@ fun SettingsScreen(state: StudioState, dark: Boolean, theme: () -> Unit) {
             }
         }
         if (feedback.isNotEmpty()) Text(feedback)
-        HorizontalDivider()
-        Text("隐私", style = MaterialTheme.typography.titleMedium)
-        Text("照片在本机处理。仅在主动快传时发送所选文件。导出时关闭「保留 EXIF」可移除拍摄信息与位置，画面中的信息条需单独关闭。")
-        Text("开源许可", style = MaterialTheme.typography.titleMedium)
+        HorizontalDivider(color = Pika.current.elevated)
+        Text("隐私", style = MaterialTheme.typography.titleMedium, color = Pika.current.text)
+        Text("照片在本机处理。仅在主动快传时发送所选文件。导出时关闭「保留 EXIF」可移除拍摄信息与位置，画面中的信息条需单独关闭。", color = Pika.current.secondary)
+        Text("开源许可", style = MaterialTheme.typography.titleMedium, color = Pika.current.text)
         listOf("Rust-Licenses.txt" to "Rust 依赖与许可证", "OFL.txt" to "Lato 字体 · SIL OFL 1.1").forEach { (file,title) ->
             TextButton({ license = if (license == file) "" else file }) { Text(title) }
             if (license == file) Text(remember(file) {

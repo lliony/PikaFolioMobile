@@ -1,4 +1,4 @@
-import { db, basePhoto, inset, Tap, ds, toast } from '../../services/store'
+import { db, basePhoto, inset, theme, Tap, ds, toast } from '../../services/store'
 import { aspect, crop, rotate } from '../../core/geometry'
 import { brandData } from '../../core/brands'
 import { crops, params, Photo } from '../../core/types'
@@ -52,6 +52,7 @@ function fit(p: Photo, hidden: boolean) {
 Page({
   data: {
     ...inset(),
+    theme: theme(),
     p: basePhoto(),
     photos: [] as Photo[],
     index: 0,
@@ -78,6 +79,9 @@ Page({
         db.state.photos.findIndex((p) => p.id === q.id),
       ),
     )
+  },
+  onShow() {
+    this.setData({ theme: theme() })
   },
   onReady() {
     this.histogram()

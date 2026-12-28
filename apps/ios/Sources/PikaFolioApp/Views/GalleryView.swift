@@ -320,6 +320,10 @@ public struct GalleryView: View {
                 onOpenViewer(item.id)
             }
         }
+        .onLongPressGesture {
+            store.isMultiSelect = true
+            store.selectedBatchIds.insert(item.id)
+        }
     }
 
     private func batchCapsuleBar(_ p: PikaPalette) -> some View {

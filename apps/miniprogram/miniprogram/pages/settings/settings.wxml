@@ -15,12 +15,11 @@
     <view class="between note"><text>本机占用</text><text class="mono">{{space}} / 20 MiB</text></view>
   </view>
   <view class="panel">
-    <view class="between">局域网快传<button bindtap="quick">连接桌面端</button></view>
-    <view class="between section">
+    <view class="between">
       外观
       <button class="primary" bindtap="toggle">{{theme==='dark'?'黑曜香槟':'白纸古铜'}} · 切换</button>
     </view>
-    <view class="between">
+    <view class="between section">
       清理导出残留与闲置水印
       <button bindtap="clean">清理缓存</button>
     </view>

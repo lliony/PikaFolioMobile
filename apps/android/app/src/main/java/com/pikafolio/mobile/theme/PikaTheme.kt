@@ -62,7 +62,7 @@ fun PikaTheme(dark: Boolean, content: @Composable () -> Unit) {
         reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
         onPauseOrDispose {}
     }
-    CompositionLocalProvider(Pika provides c, ReduceMotion provides reduced) {
+    CompositionLocalProvider(Pika provides c, ReduceMotion provides reduced, LocalContentColor provides c.text) {
         MaterialTheme(colorScheme = scheme, typography = PikaTypography, content = content)
     }
 }

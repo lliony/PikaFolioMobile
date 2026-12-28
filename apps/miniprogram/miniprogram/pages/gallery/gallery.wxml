@@ -34,7 +34,7 @@
       <text class="note">{{group.items.length}} 帧</text>
     </view>
     <view class="grid">
-      <view wx:for="{{group.items}}" wx:key="id" class="tile {{index===0?'hero':''}} {{item.selected?'picked':''}}" data-id="{{item.id}}" bindtap="tap">
+      <view wx:for="{{group.items}}" wx:key="id" class="tile {{index===0?'hero':''}} {{item.selected?'picked':''}}" data-id="{{item.id}}" bindtap="tap" bindlongpress="longpress">
         <image class="cover" mode="aspectFill" src="{{item.path}}"/>
         <view wx:if="{{item.queue}}" class="badge primary" aria-label="已入队"><image src="/icons/check.svg" class="icon"/></view>
         <view class="kind">{{item.demo?'示例 · ':''}}{{item.stack>1?'连拍 '+item.stack:item.format}}</view>

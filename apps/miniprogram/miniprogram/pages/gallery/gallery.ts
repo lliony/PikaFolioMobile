@@ -99,6 +99,12 @@ Page({
     this.setData({ ids: ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id] })
     this.refresh()
   },
+  longpress(e: Tap) {
+    const id = ds(e).id,
+      { ids } = this.data
+    this.setData({ multi: true, ids: ids.includes(id) ? ids : [...ids, id] })
+    this.refresh()
+  },
   act(e: Tap) {
     const ids = this.data.ids,
       k = ds(e).k

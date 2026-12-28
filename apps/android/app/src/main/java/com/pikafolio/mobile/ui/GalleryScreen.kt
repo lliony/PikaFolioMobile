@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.pikafolio.mobile.ui
 
 import uniffi.pika_core.OrderBy
@@ -236,10 +237,16 @@ fun GalleryScreen(
                                 val shape = RoundedCornerShape(12.dp)
                                 Box(Modifier.weight(1f).aspectRatio(1.08f).clip(shape)
                                     .background(c.subtle).then(if (chosen) Modifier.border(3.dp,c.accent,shape) else Modifier)
-                                    .clickable {
-                                        if (!multi) open(p)
-                                        else selected = if (chosen) selected - p.uri else selected + p.uri
-                                    }) {
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (!multi) open(p)
+                                            else selected = if (chosen) selected - p.uri else selected + p.uri
+                                        },
+                                        onLongClick = {
+                                            multi = true
+                                            selected = if (chosen) selected - p.uri else selected + p.uri
+                                        }
+                                    )) {
                                     MediaThumbnail(p,Modifier.fillMaxSize(),state.fill)
                                     if (p.kind == "video") Icon(Icons.Outlined.PlayArrow,"播放视频",Modifier.align(Alignment.Center)
                                         .background(Color.Black.copy(.5f),CircleShape).padding(5.dp),Color.White)
@@ -249,9 +256,19 @@ fun GalleryScreen(
                                                 expanded = if (p.uri in expanded) expanded - p.uri else expanded + p.uri
                                             }.padding(6.dp),color = Color.White,fontSize = 12.sp)
                                     }
+                                    if (multi) {
+                                        Box(
+                                            Modifier.align(Alignment.TopEnd).padding(8.dp).size(24.dp).clip(CircleShape)
+                                                .background(if (chosen) c.accent else Color.Black.copy(.42f))
+                                                .border(1.5.dp, if (chosen) c.accent else Color.White.copy(.9f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (chosen) Icon(Icons.Outlined.Check, "已选中", Modifier.size(15.dp), c.onAccent)
+                                        }
+                                    }
                                     if (p.queued && state.columns < 4) Icon(Icons.Outlined.Check,"待导出",Modifier.padding(9.dp)
                                         .background(c.accent,CircleShape).padding(4.dp).size(15.dp), c.onAccent)
-                                    if (state.columns < 4) Text(if (filter == 5) p.camera else p.type, Modifier.align(Alignment.TopEnd).padding(9.dp)
+                                    if (!multi && state.columns < 4) Text(if (filter == 5) p.camera else p.type, Modifier.align(Alignment.TopEnd).padding(9.dp)
                                         .background(Color.Black.copy(.56f),Pill).padding(horizontal = 8.dp, vertical = 3.dp),
                                         fontSize = 10.sp, color = Color.White,maxLines = 1)
                                     if (state.columns < 4 && (chosen || p.rating > 0 || p.flag != 0)) Row(Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color.Black.copy(.55f),Pill)

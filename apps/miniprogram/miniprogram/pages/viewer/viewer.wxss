@@ -1,5 +1,6 @@
 .viewer {
-  background: #101112;
+  background: var(--bg);
+  color: var(--text);
   padding: 0 20rpx env(safe-area-inset-bottom);
 }
 .area,
