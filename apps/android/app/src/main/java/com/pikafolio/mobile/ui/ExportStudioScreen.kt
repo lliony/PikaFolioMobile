@@ -36,9 +36,9 @@ import androidx.compose.ui.semantics.*
 import uniffi.pika_core.*
 import kotlin.math.roundToInt
 
-private enum class PngTarget { WATERMARK, BODY, MASK }
+private enum class PngTarget { WATERMARK, MASK }
 
-private val names = listOf("无边框","纯色","品牌","拍立得","胶片","海报","悬浮","撕边","胶片扫描","旅行","旅程","相机翻转","富士配方","破框")
+private val names = listOf("无边框","纯色","品牌","拍立得","胶片","海报","悬浮","撕边","胶片扫描","旅行","旅程","设备取景","富士配方","破框")
 
 @Composable
 fun ExportStudioScreen(
@@ -106,15 +106,14 @@ fun ExportStudioScreen(
                                 }
                             }
                         }
-                        if (target == PngTarget.BODY) validateBodyPng(file.path) else validateWatermark(file.path)
+                        validateWatermark(file.path)
                         file.path
                     } catch (e: Exception) { file.delete(); throw e }
                 }
-                if (target == PngTarget.BODY) change(mat.copy(bodyPng = path))
-                else if (target == PngTarget.MASK) overrides[photo.uri] = mat.copy(mask = path)
+                if (target == PngTarget.MASK) overrides[photo.uri] = mat.copy(mask = path)
                 else change(mat.copy(png = path,watermark = ""))
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { importError = if (target == PngTarget.BODY) "请选择有透明区域和可见机身的 PNG（≤10 MiB，≤1600 万像素）" else "请选择不超过 10 MiB、1600 万像素的 PNG" }
+            catch (_: Exception) { importError = "请选择不超过 10 MiB、1600 万像素的 PNG" }
         }
     }
     var tab by remember { mutableIntStateOf(0) }
@@ -155,7 +154,7 @@ fun ExportStudioScreen(
                             y = (layer.y + delta.y/span).coerceIn(0.0,1.0))
                     }
                 }
-                Artwork(if (collage) queue else listOf(photo),mat,kind.takeIf { collage },layers,drag)
+                key(state.deviceRevision) { Artwork(if (collage) queue else listOf(photo),mat,kind.takeIf { collage },layers,drag) }
                 Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     LazyRow(Modifier.weight(1f),horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         items(queue, key = { it.uri }) { item ->
@@ -226,7 +225,7 @@ fun ExportStudioScreen(
                 }
                 Box(Modifier.align(Alignment.BottomStart).offset(x=x+cell/2-14.dp).size(28.dp,2.dp).background(c.accent,Pill))
             }
-            val toolHeight = if (tab == 0 && mat.kind == FrameKind.JOURNEY || tab == 2) 230.dp else 166.dp
+            val toolHeight = if (tab == 0 && mat.kind in listOf(FrameKind.JOURNEY,FrameKind.CAMERA_FLIP) || tab == 2) 230.dp else 166.dp
             val scroll = key(tab) { rememberScrollState() }
             Column(Modifier.heightIn(max = toolHeight).verticalScroll(scroll)) {
                 when (tab) {
@@ -238,8 +237,8 @@ fun ExportStudioScreen(
                             }
                             Box(Modifier.weight(1f)) { CardSample(-1,false) { all = true } }
                         }
-                        FrameControls(mat, ::change) { importTarget = PngTarget.BODY; picker.launch("image/png") }
-                        if (mat.kind == FrameKind.CAMERA_FLIP) importError?.let { Text(it, color = c.reject) }
+                        if (mat.kind == FrameKind.CAMERA_FLIP) DeviceControls(state,mat,photo.camera,::change)
+                        else FrameControls(mat, ::change)
                     }
                     1 -> {
                         Rail { Capsule("信息条", selected = mat.caption) { change(mat.copy(caption = !mat.caption)) } }
@@ -351,10 +350,10 @@ private fun Adjustment(names: List<String>, values: List<Double>, ranges: List<C
 }
 
 @Composable
-private fun FrameControls(mat: Mat, change: (Mat) -> Unit, body: () -> Unit) {
+private fun FrameControls(mat: Mat, change: (Mat) -> Unit) {
     val c = Pika.current
     var adjusting by remember(mat.kind) { mutableStateOf(false) }
-    val advanced = mat.kind in listOf(FrameKind.FILM_SCAN, FrameKind.CAMERA_FLIP,
+    val advanced = mat.kind in listOf(FrameKind.FILM_SCAN,
         FrameKind.FUJI_RECIPE, FrameKind.JOURNEY, FrameKind.BRAND)
     val width = "%.1f%%".format(mat.width)
     Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(48.dp).background(c.surface, Pill)
@@ -366,13 +365,6 @@ private fun FrameControls(mat: Mat, change: (Mat) -> Unit, body: () -> Unit) {
                         FrameKind.FILM_SCAN -> {
                             Capsule("135 (3:2)", selected = !mat.film120) { change(mat.copy(film120 = false)) }
                             Capsule("120 (1:1)", selected = mat.film120) { change(mat.copy(film120 = true)) }
-                        }
-                        FrameKind.CAMERA_FLIP -> {
-                            Capsule(if (mat.bodyPng == null) "导入机身 PNG" else "恢复默认机身") {
-                                if (mat.bodyPng == null) body() else change(mat.copy(bodyPng = null))
-                            }
-                            Capsule("相机机身", selected = !mat.phone) { change(mat.copy(phone = false)) }
-                            Capsule("手机机身", selected = mat.phone) { change(mat.copy(phone = true)) }
                         }
                         FrameKind.FUJI_RECIPE -> FilmRecipe.entries.forEach {
                             Capsule(it.title, selected = mat.recipe == it) { change(mat.copy(recipe = it)) }

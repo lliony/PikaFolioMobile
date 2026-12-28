@@ -1,6 +1,7 @@
 package com.pikafolio.mobile.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.*
@@ -130,18 +131,21 @@ fun SearchTools(state: StudioState, selected: List<Photo>, tagsOpen: MutableStat
 }
 
 @Composable
-fun SettingsSheet(state: StudioState, dark: Boolean, theme: () -> Unit, close: () -> Unit) {
+fun SettingsScreen(state: StudioState, dark: Boolean, theme: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var feedback by remember { mutableStateOf("") }
     var license by remember { mutableStateOf("") }
-    StudioSheet(close) {
-        Text("设置与关于", style = MaterialTheme.typography.titleLarge)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("设置",style = PikaTypography.displaySmall)
         Text("PikaFolio  1.0.0",color = Pika.current.secondary)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("深色主题",Modifier.weight(1f))
             Switch(dark,{ theme() })
         }
+        DeviceCard(state)
+        Capsule("局域网快传") { state.sheet = true }
         var summary by remember { mutableStateOf("") }
         Capsule("运行诊断与日志", selected = summary.isNotEmpty()) {
             summary = if (summary.isNotEmpty()) "" else runCatching { state.catalog?.diagnosticSummary() }.getOrNull() ?: "图库暂不可用"
@@ -155,17 +159,18 @@ fun SettingsSheet(state: StudioState, dark: Boolean, theme: () -> Unit, close: (
                 feedback = if (clipboard == null) "剪贴板不可用" else "诊断摘要已复制"
             }
         }
-        Capsule("清理预览与导入缓存") {
+        Capsule("清理预览与临时导出") {
             scope.launch {
                 feedback = withContext(Dispatchers.IO) {
                     runCatching {
-                        val dir = context.cacheDir.resolve("previews")
-                        val bytes = dir.walkBottomUp().sumOf { file ->
-                            val size = if (file.isFile) file.length() else 0L
-                            if (file.exists()) check(file.delete())
-                            size
+                        val bytes = listOf("previews","shared-exports").sumOf { folder ->
+                            context.cacheDir.resolve(folder).walkBottomUp().sumOf { file ->
+                                val size = if (file.isFile) file.length() else 0L
+                                if (file.exists()) check(file.delete())
+                                size
+                            }
                         }
-                        "已释放 $bytes 字节，原图与编辑已保留"
+                        "已释放 $bytes 字节，原图、素材与草稿已保留"
                     }.getOrDefault("清理未完成，请稍后重试")
                 }
             }

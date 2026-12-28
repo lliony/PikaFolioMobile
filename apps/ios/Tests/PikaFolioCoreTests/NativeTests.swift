@@ -367,3 +367,33 @@ extension NativeTests {
         }
     }
 }
+
+extension NativeTests {
+    func testDeviceSelectionDraftAndLegacyBody() throws {
+        var spec = BorderSpec.default
+        spec.type = .cameraFlip
+        spec.phone = true
+        spec.bodyFile = UUID().uuidString + ".png"
+        let legacy = try JSONDecoder().decode(BorderSpec.self, from: JSONEncoder().encode(spec))
+        XCTAssertEqual(legacy.deviceSelection.cameraId, "pikafolio-phone")
+        let store = PikaStore(catalogPath: try temp().appending(path: "gallery.sqlite").path)
+        let photo = try XCTUnwrap(store.assets.first)
+        let job = try photo.job(legacy)
+        XCTAssertNil(job.style?.device)
+        XCTAssertEqual(job.style?.cameraModel, photo.exif.camera)
+        XCTAssertNotNil(job.style?.bodyPng)
+        spec.bodyFile = nil
+        spec.cameraID = "fujifilm-x100vi"
+        spec.finish = "black"
+        spec.viewMode = "top-flip"
+        let restored = try JSONDecoder().decode(BorderSpec.self, from: JSONEncoder().encode(spec))
+        let devices = try DeviceStoreHandle(path: try temp().appending(path: "devices.sqlite").path)
+        let entry = try devices.resolveDevice(selection: restored.deviceSelection, model: photo.exif.camera)
+        XCTAssertEqual(entry.asset, "fujifilm-x100vi-black.png")
+        XCTAssertEqual(entry.status, .missing)
+        let plan = try devices.computeDevicePlan(srcW: 900, srcH: 580, spec: restored.frame(),
+            targetLongEdge: 0, selection: restored.deviceSelection, model: photo.exif.camera)
+        XCTAssertEqual(plan.photo.w, 478)
+        XCTAssertEqual(plan.photo.h, 312)
+    }
+}

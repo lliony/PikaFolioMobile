@@ -1,4 +1,5 @@
 //! 编辑是独立文档。系统来源重新入库只刷新资源信息，不覆盖已有编辑。
+pub mod devices;
 use pika_domain::*;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;

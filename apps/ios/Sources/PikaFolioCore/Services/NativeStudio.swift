@@ -88,16 +88,32 @@ extension PhotoAsset {
                                           recipe: (spec.recipe ?? .chrome).rawValue,
                                           parameters: (spec.recipe ?? .chrome).parameters,
                                           film120: spec.film120 ?? false, phone: spec.phone ?? false,
-                                          bodyPng: spec.bodyFile.map { URL.applicationSupportDirectory.appending(path: $0).path },
+                                          bodyPng: spec.bodyFile.flatMap { name in
+                                              guard UUID(uuidString: String(name.dropLast(4))) != nil, name.hasSuffix(".png") else { return nil }
+                                              return URL.applicationSupportDirectory.appending(path: name).path
+                                          },
                                           maskPng: nil, zoom: spec.zoom ?? 1.0, panX: spec.panX ?? 0, panY: spec.panY ?? 0,
                                           captionLayout: layouts[min(3, max(0, spec.captionLayout ?? 0))],
                                           watermarkStyle: spec.showWatermark ? marks[min(4, max(0, spec.watermarkStyle ?? 0))] : nil,
-                                          watermarkPosition: positions[min(positions.count - 1, max(0, spec.watermarkSlot ?? 8))]),
+                                          watermarkPosition: positions[min(positions.count - 1, max(0, spec.watermarkSlot ?? 8))],
+                                          device: spec.bodyFile == nil ? spec.deviceSelection : nil,
+                                          cameraModel: exif.camera),
                         filename: filename)
     }
 }
 
+public func openDeviceStore() throws -> DeviceStoreHandle {
+    let dir = URL.applicationSupportDirectory
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return try DeviceStoreHandle(path: dir.appending(path: "devices.sqlite").path)
+}
+
 extension BorderSpec {
+    public var deviceSelection: DeviceSelection {
+        DeviceSelection(cameraId: cameraID ?? (phone == true ? "pikafolio-phone" : "auto"),
+                        finish: finish, viewMode: viewMode ?? "base")
+    }
+
     public func frame() throws -> FrameSpec {
         let kind: FrameKind
         switch type {
@@ -124,8 +140,16 @@ extension BorderSpec {
 public struct NativeRenderBridge: PikaRenderBridge {
     public init() {}
     public func computeRenderPlan(srcWidth: Int, srcHeight: Int, spec: BorderSpec, longEdge: Int) -> RenderPlan {
-        guard let plan = try? computeBorderPlan(srcW: UInt32(clamping: srcWidth), srcH: UInt32(clamping: srcHeight),
-                                              spec: spec.frame(), targetLongEdge: UInt32(clamping: longEdge)) else {
+        let w = UInt32(clamping: srcWidth), h = UInt32(clamping: srcHeight), edge = UInt32(clamping: longEdge)
+        let plan: BorderPlan
+        do {
+            if spec.type == .cameraFlip {
+                plan = try openDeviceStore().computeDevicePlan(srcW: w, srcH: h, spec: spec.frame(),
+                    targetLongEdge: edge, selection: spec.deviceSelection, model: "")
+            } else {
+                plan = try computeBorderPlan(srcW: w, srcH: h, spec: spec.frame(), targetLongEdge: edge)
+            }
+        } catch {
             return RenderPlan(canvasWidth: 0, canvasHeight: 0, photoX: 0, photoY: 0, photoWidth: 0, photoHeight: 0)
         }
         return RenderPlan(canvasWidth: Int(plan.canvasWidth), canvasHeight: Int(plan.canvasHeight),
@@ -186,7 +210,8 @@ public struct StudioTask: Sendable, Equatable, Identifiable {
         jobs[0].sequence = sequence
         let rows = try exportBatch(jobs: jobs, directory: dir.path, global: border.frame(),
                                    output: OutputSpec(format: format, jpegQuality: 92, longEdge: edge, displayP3: displayP3, preserveExif: preserveExif, adobeRgb: adobe),
-                                   previous: nil, token: token, nameTemplate: nameTemplate)
+                                   previous: nil, token: token, nameTemplate: nameTemplate,
+                                   deviceStore: border.type == .cameraFlip ? try openDeviceStore() : nil)
         guard let path = rows.first?.outputPath else { throw StudioIssue.render(rows.first?.failure ?? "渲染失败") }
         return URL(fileURLWithPath: path)
     }
@@ -211,7 +236,8 @@ extension PhotoAsset {
                 job = frame
             }
             let name = localIdentifier == nil && systemID == nil ? (filename as NSString).deletingPathExtension + ".jpg" : filename
-            let item = QuickUpload(filename: name, job: job, delivery: delivery)
+            let item = QuickUpload(filename: name, job: job, delivery: delivery,
+                                   deviceStore: delivery == .renderedJpg && border.type == .cameraFlip ? try openDeviceStore() : nil)
             return client.sendBatch(items: [item], directory: directory.path, catalog: catalog).first?.error == nil
         } catch {
             try? catalog.recordQuickTransfer(direction: "send", peer: client.peer(), filename: filename,

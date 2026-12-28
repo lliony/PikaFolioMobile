@@ -20,7 +20,7 @@ public struct ExportStudioView: View {
     @State private var showAllBordersSheet = false
     @State private var adjustingMargin = false
     @State private var importingMark = false
-    @State private var bodyImport = false
+    @Environment(DeviceLibrary.self) private var devices
     @State private var axis = 0
     @State private var dragStart: Layer?
     @State private var layerAxis = 0
@@ -44,40 +44,9 @@ public struct ExportStudioView: View {
         let spec = store.borderSpec(for: photo.id)
 
         VStack(spacing: 6) {
-            // Top Bar: Single/Collage Full Pill + Stage Dots + Export CTA
-            HStack(spacing: 8) {
-                HStack(spacing: 2) {
-                    modeSegmentButton("单图装裱", selected: !store.isCollageMode, palette: p) { store.isCollageMode = false }
-                    modeSegmentButton("拼图", selected: store.isCollageMode, palette: p) { store.isCollageMode = true }
-                }
-                .padding(3)
-                .background(Capsule().fill(p.surfaceSubtle))
-
-                Spacer()
-
-                HStack(spacing: 6) {
-                    ForEach(0..<3, id: \.self) { idx in
-                        let colors: [Color] = [Color(hex: 0xECEAE4), Color(hex: 0xFFFFFF), Color(hex: 0x18191B)]
-                        Circle()
-                            .fill(colors[idx])
-                            .frame(width: 14, height: 14)
-                            .overlay(Circle().strokeBorder(stageTone == idx ? p.accent : p.hairline, lineWidth: stageTone == idx ? 2 : 1))
-                            .onTapGesture { stageTone = idx }
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityLabel(["米色舞台","白色舞台","深色舞台"][idx])
-                    }
-                }
-
-                Button { reset = true } label: {
-                    Image(systemName: "arrow.counterclockwise.circle").foregroundStyle(p.accent)
-                        .frame(width: 40,height: 44).contentShape(Rectangle())
-                }.accessibilityLabel("重置草稿")
-                .confirmationDialog("重置装裱和输出设置？将保留已选照片。", isPresented: $reset, titleVisibility: .visible) {
-                    Button("重置草稿", role: .destructive) { store.resetDraft(); activeIndex = 0 }
-                }
-                PikaPrimaryPillButton(title: "导出 \(max(1, store.queuedAssets.count))", systemImage: "square.and.arrow.up", palette: p) {
-                    showExportSheet = true
-                }.disabled(store.isCollageMode && store.work().first?.countIssue != nil)
+            ViewThatFits(in: .horizontal) {
+                exportBar(p, compact: false)
+                exportBar(p, compact: true)
             }
             .padding(.horizontal, 10)
             .padding(.top, 6)
@@ -86,6 +55,7 @@ public struct ExportStudioView: View {
             ZStack {
                 stageBackground(p)
                 NativePreview(job: store.isCollageMode ? store.work()[0] : StudioTask(assets: [photo], border: spec, layout: nil))
+                    .id(devices.revision)
                     .overlay {
                         if store.isCollageMode && store.layout == .freeform {
                             GeometryReader { proxy in
@@ -312,7 +282,6 @@ public struct ExportStudioView: View {
             store.exportScope = store.singleOverrides[id] == nil ? .global : .single
         }
         .fileImporter(isPresented: $importingMark, allowedContentTypes: [.png]) { result in
-            let body = bodyImport
             guard case let .success(url) = result else { return }
             let access = url.startAccessingSecurityScopedResource()
             Task {
@@ -327,8 +296,7 @@ public struct ExportStudioView: View {
                               data.count <= 10 * 1024 * 1024 else { throw StudioIssue.missing }
                         try data.write(to: target, options: .atomic)
                         do {
-                            if body { try validateBodyPng(path: target.path) }
-                            else { try validateWatermark(path: target.path) }
+                            try validateWatermark(path: target.path)
                             return name
                         } catch {
                             try? FileManager.default.removeItem(at: target)
@@ -336,10 +304,9 @@ public struct ExportStudioView: View {
                         }
                     }.value
                     store.updateBorderSpec(for: photo.id) {
-                        if body { $0.bodyFile = name }
-                        else { $0.watermarkFile = name; $0.showWatermark = true }
+                        $0.watermarkFile = name; $0.showWatermark = true
                     }
-                } catch { store.issue = body ? "请选择有透明区域和可见机身的 PNG（≤10 MiB，≤1600 万像素）" : "请选择不超过 10 MiB、1600 万像素的 PNG" }
+                } catch { store.issue = "请选择不超过 10 MiB、1600 万像素的 PNG" }
             }
         }
         .sheet(isPresented: $showAllBordersSheet) {
@@ -357,9 +324,67 @@ public struct ExportStudioView: View {
         }
     }
 
+    private func exportBar(_ p: PikaPalette, compact: Bool) -> some View {
+        HStack(spacing: compact ? 2 : 8) {
+            HStack(spacing: 2) {
+                modeSegmentButton(compact ? "单图" : "单图装裱", selected: !store.isCollageMode, palette: p) { store.isCollageMode = false }
+                modeSegmentButton("拼图", selected: store.isCollageMode, palette: p) { store.isCollageMode = true }
+            }
+            .fixedSize()
+            .padding(3)
+            .background(Capsule().fill(p.surfaceSubtle))
+
+            Spacer(minLength: 0)
+
+            if compact {
+                Menu {
+                    ForEach(0..<3, id: \.self) { idx in
+                        Button(["米色舞台", "白色舞台", "深色舞台"][idx]) { stageTone = idx }
+                    }
+                } label: {
+                    Circle().fill(stageBackground(p)).frame(width: 18, height: 18)
+                        .overlay(Circle().strokeBorder(p.accent))
+                        .frame(width: 38, height: 44)
+                }.accessibilityLabel("舞台底色")
+            } else {
+                HStack(spacing: 6) {
+                    ForEach(0..<3, id: \.self) { idx in
+                        let colors: [Color] = [Color(hex: 0xECEAE4), Color(hex: 0xFFFFFF), Color(hex: 0x18191B)]
+                        Circle()
+                            .fill(colors[idx])
+                            .frame(width: 14, height: 14)
+                            .overlay(Circle().strokeBorder(stageTone == idx ? p.accent : p.hairline, lineWidth: stageTone == idx ? 2 : 1))
+                            .onTapGesture { stageTone = idx }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityLabel(["米色舞台","白色舞台","深色舞台"][idx])
+                    }
+                }
+            }
+            Button { reset = true } label: {
+                Image(systemName: "arrow.counterclockwise.circle").foregroundStyle(p.accent)
+                    .frame(width: 40,height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("重置草稿")
+            .confirmationDialog("重置装裱和输出设置？将保留已选照片。", isPresented: $reset, titleVisibility: .visible) {
+                Button("重置草稿", role: .destructive) { store.resetDraft(); activeIndex = 0 }
+            }
+            PikaPrimaryPillButton(title: "导出 \(max(1, store.queuedAssets.count))", systemImage: compact ? nil : "square.and.arrow.up", palette: p) {
+                showExportSheet = true
+            }.fixedSize().disabled(store.isCollageMode && store.work().first?.countIssue != nil)
+        }
+    }
+
     private func frameControls(_ photo: PhotoAsset, _ spec: BorderSpec, _ p: PikaPalette) -> some View {
         let advanced = [.filmScan, .cameraFlip, .fujiRecipe, .journey, .brand].contains(spec.type)
         return VStack(spacing: 4) {
+            if spec.type == .cameraFlip, spec.bodyFile == nil,
+               let entry = devices.resolve(spec, photo.exif.camera), entry.status == .missing {
+                HStack {
+                    Text("\(entry.name) 未安装，已用通用图").lineLimit(1)
+                    Spacer()
+                    Button("前往导入") { devices.focus = entry.asset }
+                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(p.accent)
+                }.font(PikaTypography.caption).padding(.horizontal, 10).background(p.accentSoft, in: Capsule())
+            }
             if spec.type == .journey && !adjustingMargin {
                 let paths: [WritableKeyPath<BorderSpec, Double?>] = [\.zoom, \.panX, \.panY]
                 let value: Double = spec[keyPath: paths[axis]] ?? (axis == 0 ? 1.0 : 0.0)
@@ -375,11 +400,14 @@ public struct ExportStudioView: View {
                             case .filmScan:
                                 choices(photo, \.film120, [false, true], false, p) { $0 ? "120 (1:1)" : "135 (3:2)" }
                             case .cameraFlip:
-                                chip(spec.bodyFile == nil ? "导入机身 PNG" : "恢复默认机身", spec.bodyFile != nil, p) {
-                                    if spec.bodyFile == nil { bodyImport = true; importingMark = true }
-                                    else { store.updateBorderSpec(for: photo.id) { $0.bodyFile = nil } }
+                                DevicePicker(spec: spec, model: photo.exif.camera, p: p) { selection in
+                                    store.updateBorderSpec(for: photo.id) {
+                                        $0.bodyFile = nil
+                                        $0.cameraID = selection.cameraId
+                                        $0.finish = selection.finish
+                                        $0.viewMode = selection.viewMode
+                                    }
                                 }
-                                choices(photo, \.phone, [false, true], false, p) { $0 ? "手机机身" : "相机机身" }
                             case .fujiRecipe:
                                 choices(photo, \.recipe, FilmRecipe.allCases, .chrome, p) { $0.rawValue }
                             case .journey:
@@ -472,7 +500,7 @@ public struct ExportStudioView: View {
             HStack {
                 Toggle("水印", isOn: field(photo, \.showWatermark))
                 chip(spec.watermarkFile == nil ? "导入 PNG" : "切回文字", false, store.palette) {
-                    if spec.watermarkFile == nil { bodyImport = false; importingMark = true }
+                    if spec.watermarkFile == nil { importingMark = true }
                     else { store.updateBorderSpec(for: photo.id) { $0.watermarkFile = nil } }
                 }
                 chip(spec.outside ? "框外方位" : "照片内方位", true, store.palette) { showPosition = true }

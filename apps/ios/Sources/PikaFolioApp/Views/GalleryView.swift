@@ -10,7 +10,6 @@ public struct GalleryView: View {
     @State private var removing = false
     @State private var template = "{date}-{index}"
     @State private var title = ""
-    @State private var settings = false
     @State private var quick = false
     @State private var creating = false
     @State private var selection: [PhotosPickerItem] = []
@@ -59,7 +58,6 @@ public struct GalleryView: View {
             Button("移除导入", role: .destructive) { store.removeImports() }
             Button("取消", role: .cancel) {}
         } message: { Text("只从图库移除导入记录，系统照片和文件保留。") }
-        .sheet(isPresented: $settings) { SettingsView(store: store) }
         .sheet(isPresented: $quick) { QuickTransferView(store: store).presentationDetents([.large]) }
         .alert("新建集合", isPresented: $creating) {
             TextField("名称", text: $title)
@@ -112,10 +110,6 @@ public struct GalleryView: View {
             PhotosPicker(selection: $selection, maxSelectionCount: 20, matching: .images) {
                 Image(systemName: importing ? "hourglass" : "photo.badge.plus").foregroundStyle(p.accent)
             }.disabled(importing).accessibilityLabel("从系统照片导入")
-            Button { settings = true } label: {
-                Image(systemName: "gearshape").frame(width: 32,height: 36).foregroundStyle(p.accent)
-            }.accessibilityLabel("设置与关于")
-
             Button {
                 store.isMultiSelect.toggle()
                 if !store.isMultiSelect { store.selectedBatchIds.removeAll() }

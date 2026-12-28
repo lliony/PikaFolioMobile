@@ -11,6 +11,9 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -34,6 +37,8 @@ import uniffi.pika_core.CatalogHandle
 import uniffi.pika_core.Album
 
 class StudioState : ViewModel() {
+    var deviceFocus by mutableStateOf<String?>(null)
+    var deviceRevision by mutableIntStateOf(0)
     var catalog by mutableStateOf<CatalogHandle?>(null)
     var tags by mutableStateOf(emptyList<Album>())
     var tagIds by mutableStateOf(emptySet<Long>())
@@ -124,7 +129,7 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
     var source by remember { mutableStateOf(emptyList<Photo>()) }
     val edits = state.edits
     var viewing by rememberSaveable { mutableStateOf<String?>(null) }
-    var studio by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     val global = state.global
     val overrides = state.overrides
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
@@ -222,32 +227,48 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
         return
     }
     val c = Pika.current
-    BackHandler(studio) { studio = false }
+    BackHandler(tab != 0 && state.deviceFocus == null) { tab = 0 }
     Box(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding()) {
-        Box(Modifier.fillMaxSize().padding(bottom = 74.dp)) {
-            if (studio) ExportStudioScreen(state,queue, global, overrides, update) { studio = false }
-            else GalleryScreen(state, photos, dark, toggleTheme, device, message, {
+        val focus = state.deviceFocus
+        val hidden = if (focus == null) Modifier else Modifier.clearAndSetSemantics {}.alpha(0f)
+        Box(hidden.fillMaxSize().padding(bottom = 74.dp)) {
+            if (tab == 2) SettingsScreen(state,dark,toggleTheme)
+            else if (tab == 1) ExportStudioScreen(state,queue, global, overrides, update) { tab = 0 }
+            else GalleryScreen(state, photos, device, message, {
                 viewing = null
                 device = !device
                 source = emptyList()
                 if (device && repo.access() == Access.Denied) launcher.launch(repo.permissions)
             }, { launcher.launch(repo.permissions) }, update) { viewing = it.uri }
         }
-        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp)
-            .shadow(10.dp, Pill).background(c.surface).padding(5.dp)) {
-            val x by animateDpAsState(if (studio) 112.dp else 0.dp, if (ReduceMotion.current) snap() else spring(.74f), label = "导航")
-            Box(Modifier.offset(x = x).size(112.dp, 46.dp).background(c.accent.copy(.12f), Pill))
+        if (focus != null) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitPointerEventScope { while (true) awaitPointerEvent() }
+            }) {
+                DeviceLibraryScreen(state,focus)
+            }
+        } else BoxWithConstraints(Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp, vertical = 9.dp)
+            .widthIn(max = 410.dp).shadow(10.dp, Pill).background(c.surface).padding(5.dp)) {
+            val cell = maxWidth / 3
+            val compact = cell < 106.dp
+            val x by animateDpAsState(cell * tab, if (ReduceMotion.current) snap() else spring(.74f), label = "导航")
+            Box(Modifier.offset(x = x).size(cell, 46.dp).background(c.accent.copy(.12f), Pill))
             Row {
-                listOf("图库", "导出").forEachIndexed { index, label ->
-                    val tint = if (studio == (index == 1)) c.accent else c.secondary
-                    Row(Modifier.size(112.dp, 46.dp).clip(Pill).clickable { studio = index == 1 },
-                        Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-                        Icon(if (index == 0) Icons.Outlined.PhotoLibrary else Icons.Outlined.IosShare,
-                            null, Modifier.size(19.dp), tint)
-                        Text(label, color = tint, fontSize = 14.sp)
-                        if (index == 1) Box(Modifier.background(c.accent, CircleShape).defaultMinSize(20.dp, 20.dp),
+                val icons = listOf(Icons.Outlined.PhotoLibrary,Icons.Outlined.IosShare,Icons.Outlined.Settings)
+                listOf("图库", "导出", "设置").forEachIndexed { index, label ->
+                    val tint = if (tab == index) c.accent else c.secondary
+                    Row(Modifier.size(cell, 46.dp).clip(Pill)
+                        .selectable(tab == index,role = Role.Tab) { tab = index },
+                        Arrangement.spacedBy(if (compact) 3.dp else 5.dp, Alignment.CenterHorizontally),
+                        Alignment.CenterVertically) {
+                        if (!compact || androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.2f)
+                            Icon(icons[index],null,Modifier.size(if (compact) 16.dp else 19.dp),tint)
+                        Text(label,color = tint,fontSize = if (compact) 13.sp else 14.sp,maxLines = 1)
+                        if (index == 1) Box(Modifier.background(c.accent,Pill).defaultMinSize(20.dp,20.dp)
+                            .padding(horizontal = 3.dp).clearAndSetSemantics { contentDescription = "队列 ${queue.size} 张" },
                             contentAlignment = Alignment.Center) {
-                            Text(queue.size.toString(), color = c.onAccent, fontSize = 11.sp)
+                            Text(if (queue.size > 99) "99+" else queue.size.toString(),color = c.onAccent,
+                                style = PikaTypography.labelMedium,maxLines = 1)
                         }
                     }
                 }

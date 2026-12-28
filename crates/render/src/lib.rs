@@ -2,6 +2,7 @@
 mod color;
 pub use color::convert_srgb;
 mod composition;
+mod devices;
 mod frames;
 mod layouts;
 mod typography;
@@ -30,6 +31,19 @@ fn aperture(w: u32, h: u32, spec: &BorderSpec) -> (u32, u32) {
 }
 
 pub fn compute_render_plan(
+    src_w: u32,
+    src_h: u32,
+    spec: &BorderSpec,
+    target_long_edge: u32,
+) -> Result<RenderPlan> {
+    let mut p = canvas_plan(src_w, src_h, spec, target_long_edge)?;
+    if spec.kind == BorderType::CameraFlip {
+        devices::place(spec, &mut p, src_w, src_h)?;
+    }
+    Ok(p)
+}
+
+fn canvas_plan(
     src_w: u32,
     src_h: u32,
     spec: &BorderSpec,
@@ -112,10 +126,14 @@ pub fn render_border(
     spec: &BorderSpec,
     edge: u32,
 ) -> Result<(RgbaImage, RenderPlan)> {
-    let plan = compute_render_plan(source.width(), source.height(), spec, edge)?;
+    let mut plan = canvas_plan(source.width(), source.height(), spec, edge)?;
     let (w, h) = (plan.canvas_width, plan.canvas_height);
     if u64::from(w) * u64::from(h) > 50_000_000 || w.max(h) > 65535 {
         return Err(PikaError::Invalid("画布超过内存或编码上限"));
+    }
+    if spec.kind == BorderType::CameraFlip {
+        let layout = devices::place(spec, &mut plan, source.width(), source.height())?;
+        return Ok((layout.compose(source, spec, &plan)?, plan));
     }
     let (aw, ah) = aperture(source.width(), source.height(), spec);
     let source = if (aw, ah) == (source.width(), source.height()) {

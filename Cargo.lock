@@ -794,8 +794,11 @@ checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 name = "pika-catalog"
 version = "1.0.0"
 dependencies = [
+ "base64 0.22.1",
+ "image",
  "pika-domain",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -805,6 +808,7 @@ name = "pika-domain"
 version = "1.0.0"
 dependencies = [
  "serde",
+ "serde_json",
  "thiserror",
  "uuid",
 ]

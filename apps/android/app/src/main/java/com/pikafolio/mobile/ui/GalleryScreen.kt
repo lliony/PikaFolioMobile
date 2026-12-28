@@ -29,7 +29,7 @@ import kotlinx.coroutines.*
 
 @Composable
 fun GalleryScreen(
-    state: StudioState, photos: List<Photo>, dark: Boolean, theme: () -> Unit, device: Boolean, message: String,
+    state: StudioState, photos: List<Photo>, device: Boolean, message: String,
     switchSource: () -> Unit, permissions: () -> Unit, update: (Photo) -> Unit, open: (Photo) -> Unit
 ) {
     val c = Pika.current
@@ -171,9 +171,6 @@ fun GalleryScreen(
                     else if (state.online) Box(Modifier.size(8.dp).align(Alignment.TopEnd).background(c.keep,CircleShape))
                 }
             }
-            var settings by remember { mutableStateOf(false) }
-            IconButton({ settings = true }) { Icon(Icons.Outlined.Settings,"设置", tint = c.accent) }
-            if (settings) SettingsSheet(state,dark,theme) { settings = false }
             Capsule(if (multi) "完成" else "多选", selected = multi) { multi = !multi; selected = emptySet() }
         }
         SearchTools(state,chosenPhotos,tagsOpen) { selected = emptySet() }

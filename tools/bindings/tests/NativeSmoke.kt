@@ -83,6 +83,30 @@ fun main(args: Array<String>) {
         val info = inspectMotionPhoto(motion.path)
         check(info.presentationTimestampUs == 500000L && info.videoLength == File(clip).length().toULong())
     }
+    DeviceStoreHandle(dir.resolve("devices.sqlite").path).use { devices ->
+        check(deviceRegistry().count { it.status == DeviceStatus.MISSING } == 117)
+        val png = devices.readDevicePng("pikafolio-camera.png")
+        val rect = deviceRegistry().first().rect
+        val selection = DeviceSelection("auto",null,"base")
+        val model = "LEICA M11"
+        val key = devices.resolveDevice(selection,model).asset
+        check(key == "leica-m11.png")
+        devices.importDevicePng(key,rect,png,null,"camera")
+        devices.importDevicePng("",rect,png,"私有","camera")
+        val pack = dir.resolve("device.pikabodies")
+        val report = devices.exportPikabodies(pack.path)
+        check(report.exportedCount == 1u && report.skippedCustomCount == 1u)
+        devices.removeDeviceBody(key)
+        check(devices.inspectPikabodies(pack.path).added == 1u)
+        check(devices.importPikabodies(pack.path).added == 1u)
+        val deviceStyle = FrameStyle(null,null,null,false,null,null,null,false,false,null,null,
+            null,0.0,0.0,device = selection,cameraModel = model)
+        val deviceJob = plain.copy(style = deviceStyle,filename = "device.png")
+        val result = exportBatch(listOf(deviceJob),dir.path,clean.copy(kind = FrameKind.CAMERA_FLIP,widthPercent = 0.0),
+            opts,null,token,deviceStore = devices).single()
+        check(result.outputPath != null)
+        println("Kotlin 设备素材包、私有过滤与取景通过")
+    }
     token.cancel()
     check(exportBatch(jobs,dir.path,frame,opts,null,token).all { it.failure != null })
     token.close()

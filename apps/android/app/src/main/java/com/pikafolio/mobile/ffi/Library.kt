@@ -67,6 +67,9 @@ fun Mat.encode() = org.json.JSONObject().apply {
     put("panX",panX)
     put("panY",panY)
     put("bodyPng",bodyPng)
+    put("cameraId",cameraId)
+    put("finish",finish)
+    put("viewMode",viewMode)
     put("captionLayout",captionLayout.name)
     put("watermarkStyle",watermarkStyle.name)
     put("watermarkSlot",watermarkSlot)
@@ -86,6 +89,8 @@ fun readFrame(obj: org.json.JSONObject) = Mat(FrameKind.valueOf(obj.getString("k
         phone = obj.optBoolean("phone"), zoom = obj.optDouble("zoom",1.0),
         panX = obj.optDouble("panX",0.0), panY = obj.optDouble("panY",0.0),
         bodyPng = obj.optString("bodyPng").ifBlank { null },
+        cameraId = obj.optString("cameraId").ifBlank { null }, finish = obj.optString("finish").ifBlank { null },
+        viewMode = obj.optString("viewMode","base"),
         captionLayout = CaptionLayout.valueOf(obj.optString("captionLayout","CLASSIC")),
         watermarkStyle = WatermarkStyle.valueOf(obj.optString("watermarkStyle","TEXT")),
         watermarkSlot = obj.optInt("watermarkSlot",8),

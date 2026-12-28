@@ -78,7 +78,6 @@ pub fn compose(
     }
     let short = r.w.min(r.h);
     let paper = [244, 239, 227, 255];
-    let dark = [30, 31, 32, 255];
     let red = [179, 65, 42, 255];
     let base = p.caption.map_or(r.y + r.h, |c| c.y + c.h);
     let footer = h - base;
@@ -180,33 +179,6 @@ pub fn compose(
                 Triangle,
             );
         }
-        CameraFlip => {
-            for c in out.pixels_mut() {
-                *c = Rgba(dark)
-            }
-            if a.phone {
-                dot(out, w / 2, m / 2, m / 4, [7, 8, 9, 255]);
-                dot(out, w / 2, m / 2, m / 9, [54, 79, 106, 255]);
-            } else {
-                dot(out, w - m, m / 2, m / 3, [80, 82, 83, 255]);
-                dot(out, w - m, m / 2, m / 5, red);
-                text(
-                    out,
-                    "P I K A     /     DIGITAL CAMERA",
-                    m,
-                    m / 4,
-                    r.w / 2,
-                    m / 2,
-                );
-                for y in m..h - m {
-                    if y % 4 == 0 {
-                        for x in 0..m / 2 {
-                            out.put_pixel(x, y, Rgba([59, 58, 56, 255]))
-                        }
-                    }
-                }
-            }
-        }
         FujiRecipe => {
             text(
                 out,
@@ -246,10 +218,9 @@ pub fn compose(
         }
         _ => {}
     }
-    if matches!(s.kind, Floating | Journey | Torn | Popout | CameraFlip) {
+    if matches!(s.kind, Floating | Journey | Torn | Popout) {
         let rad = match s.kind {
             Journey => short / 4,
-            CameraFlip if a.phone => short / 10,
             _ => short / 40,
         }
         .max(1);
@@ -324,15 +295,5 @@ pub fn compose(
         }
     }
     imageops::overlay(out, &photo, r.x.into(), r.y.into());
-    if s.kind == CameraFlip {
-        if let Some(path) = &a.body_png {
-            imageops::overlay(
-                out,
-                &load_body_png(path)?.resize_exact(w, h, Triangle),
-                0,
-                0,
-            )
-        }
-    }
     Ok(())
 }

@@ -184,7 +184,8 @@ struct SettingsView: View {
     @State private var copied = false
     @Bindable var store: PikaStore
     @State private var feedback = ""
-    @Environment(\.dismiss) private var dismiss
+    @Environment(DeviceLibrary.self) private var devices
+    @State private var quick = false
 
     var body: some View {
         NavigationStack {
@@ -194,11 +195,19 @@ struct SettingsView: View {
                         Text("浅色").tag(PikaThemeMode.light)
                         Text("深色").tag(PikaThemeMode.dark)
                     }.pickerStyle(.segmented)
-                    Button("清理预览与导入缓存") {
+                }
+                Section {
+                    Button { devices.focus = "" } label: {
+                        DeviceCard(p: store.palette)
+                    }.buttonStyle(.plain)
+                }
+                Section {
+                    Button("局域网快传", systemImage: "arrow.left.arrow.right") { quick = true }
+                    Button("清理预览与临时导出") {
                         Task {
                             do {
                                 let count = try await Task.detached { try PreviewCache.clear() }.value
-                                feedback = "已释放 \(count) 字节，原图与编辑已保留"
+                                feedback = "已释放 \(count) 字节，原图、素材与草稿已保留"
                             } catch { feedback = "清理未完成，请稍后重试" }
                         }
                     }
@@ -242,8 +251,10 @@ struct SettingsView: View {
                     }
                     Text("相机品牌、名称及标识归各权利人所有，仅用于识别器材，不代表合作或背书。")
                 }
-            }.navigationTitle("设置与关于")
-                .toolbar { Button("完成") { dismiss() } }
+            }.navigationTitle("设置")
+                .scrollContentBackground(.hidden).background(store.palette.bg)
+                .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 70) }
+                .sheet(isPresented: $quick) { QuickTransferView(store: store) }
         }.tint(store.palette.accent).preferredColorScheme(store.themeMode == .dark ? .dark : .light)
     }
 }

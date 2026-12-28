@@ -1,4 +1,5 @@
 //! 可持久化契约。照片方向和手动旋转分开处理，裁切基于已旋转的显示坐标。
+pub mod devices;
 use serde::{Deserialize, Serialize};
 pub use uuid::Uuid as AssetId;
 pub const SCHEMA_VERSION: u32 = 1;
@@ -340,6 +341,10 @@ model!(
         pub film120: bool,
         pub phone: bool,
         pub body_png: Option<String>,
+        #[serde(default)]
+        pub device: Option<devices::DeviceSelection>,
+        #[serde(skip)]
+        pub resolved_body: Option<devices::DeviceBody>,
         pub mask_png: Option<String>,
         pub zoom: Option<f64>,
         pub pan_x: f64,

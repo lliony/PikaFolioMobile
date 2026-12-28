@@ -84,7 +84,8 @@ pub struct ExportResult {
     pub output_path: Option<String>,
     pub failure: Option<String>,
 }
-#[uniffi::export(default(name_template = None))]
+#[allow(clippy::too_many_arguments)]
+#[uniffi::export(default(name_template = None, device_store=None))]
 pub fn export_batch(
     jobs: Vec<FrameJob>,
     directory: String,
@@ -93,6 +94,7 @@ pub fn export_batch(
     previous: Option<Vec<ExportResult>>,
     token: Arc<ExportToken>,
     name_template: Option<String>,
+    device_store: Option<Arc<DeviceStoreHandle>>,
 ) -> Result<Vec<ExportResult>, CoreError> {
     if matches!(output.format, FileFormat::Tiff16)
         && jobs.iter().any(|j| {
@@ -115,6 +117,7 @@ pub fn export_batch(
     if jobs.iter().any(|j| j.id.is_empty() || !ids.insert(&j.id)) {
         return Err(d::PikaError::Invalid("任务 ID 为空或重复").into());
     }
+    let mut cache = devices::DeviceCache::default();
     let items: Vec<_> = jobs
         .into_iter()
         .enumerate()
@@ -123,24 +126,32 @@ pub fn export_batch(
                 .as_ref()
                 .is_none_or(|rows| rows.iter().any(|r| r.id == j.id && r.failure.is_some()))
         })
-        .map(|(index, j)| {
+        .map(|(index, mut j)| {
             let mut frame: d::BorderSpec = j.frame.unwrap_or_else(|| global.clone()).into();
             frame.caption.text = j.caption;
+            let model = j
+                .style
+                .as_mut()
+                .and_then(|s| s.camera_model.take())
+                .unwrap_or_default();
             frame.style = j.style.map(Into::into).unwrap_or_default();
             frame.watermark = d::WatermarkOptions {
                 text: j.watermark,
                 outside: j.outside,
                 opacity: 230,
             };
-            ex::BatchItem {
+            if frame.kind == d::BorderType::CameraFlip {
+                cache.resolve(&mut frame.style, &model, device_store.as_deref())?;
+            }
+            Ok(ex::BatchItem {
                 id: j.id,
                 filename: j.filename,
                 sequence: Some(j.sequence.unwrap_or(index as u32 + 1)),
                 source: j.source.into(),
                 frame: Some(frame),
-            }
+            })
         })
-        .collect();
+        .collect::<d::Result<_>>()?;
     Ok(ex::export_batch(
         &items,
         directory.as_ref(),
@@ -361,6 +372,10 @@ pub struct FrameStyle {
     pub watermark_style: Option<WatermarkStyle>,
     #[uniffi(default=None)]
     pub watermark_position: Option<WatermarkPosition>,
+    #[uniffi(default=None)]
+    pub device: Option<DeviceSelection>,
+    #[uniffi(default=None)]
+    pub camera_model: Option<String>,
 }
 impl From<FrameStyle> for d::FrameStyle {
     fn from(v: FrameStyle) -> Self {
@@ -375,6 +390,8 @@ impl From<FrameStyle> for d::FrameStyle {
             film120: v.film120,
             phone: v.phone,
             body_png: v.body_png,
+            device: v.device,
+            resolved_body: None,
             mask_png: v.mask_png,
             zoom: v.zoom,
             pan_x: v.pan_x,

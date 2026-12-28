@@ -191,6 +191,9 @@ public struct BorderSpec: Codable, Equatable, Sendable {
     public var panX: Double?
     public var panY: Double?
     public var bodyFile: String?
+    public var cameraID: String?
+    public var finish: String?
+    public var viewMode: String?
     public var captionLayout: Int?
     public var watermarkStyle: Int?
     public var watermarkSlot: Int?

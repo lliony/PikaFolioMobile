@@ -32,11 +32,15 @@ data class Mat(val kind: FrameKind = FrameKind.BRAND, val width: Float = 6f, val
     val zoom: Double = 1.0, val recipe: FilmRecipe = FilmRecipe.CHROME, val subtitle: String = "",
     val panX: Double = 0.0, val panY: Double = 0.0, val bodyPng: String? = null,
     val captionLayout: CaptionLayout = CaptionLayout.CLASSIC, val watermarkStyle: WatermarkStyle = WatermarkStyle.TEXT,
-    val watermarkSlot: Int = 8) {
+    val watermarkSlot: Int = 8, val cameraId: String? = null, val finish: String? = null,
+    val viewMode: String = "base") {
+    val selection get() = DeviceSelection(cameraId ?: if (phone) "pikafolio-phone" else "auto",finish,viewMode)
     val position get() = WatermarkPosition.entries[if (outside) 9 + watermarkSlot.coerceIn(0,5) else watermarkSlot.coerceIn(0,8)]
     val film get() = kind == FrameKind.FILM
     fun spec() = FrameSpec(kind, width.toDouble(), if (film) 0x191919ffu else 0xffffffffu, 2.2, caption)
 }
+
+fun Context.deviceStore() = DeviceStoreHandle(filesDir.resolve("devices.sqlite").path)
 
 object CoreBridge {
     val linked by lazy {
@@ -99,7 +103,14 @@ object CoreBridge {
         return PhotoSource(file.path,edits)
     }
 
-    private fun frameJob(photo: Photo, src: PhotoSource, mat: Mat): FrameJob {
+    private fun frameJob(context: Context, photo: Photo, src: PhotoSource, mat: Mat): FrameJob {
+        // 旧草稿仅可引用本应用当年导入的机身副本。
+        val legacyBody = mat.bodyPng?.let { path ->
+            val file = File(path).canonicalFile
+            require(file.parentFile == context.filesDir.canonicalFile && file.name.startsWith("mark-") &&
+                file.extension == "png") { "旧机身路径无效，请重新选择" }
+            file.path
+        }
         val (brand, caption) = metadata(File(src.path), photo)
         val auto = caption.ifBlank { "${photo.day}   ${photo.type}" }
         val title = mat.captionText.ifBlank { auto.substringBefore('\n') }
@@ -107,8 +118,9 @@ object CoreBridge {
         val text = listOf(title,detail).filter { it.isNotBlank() }.joinToString("\n")
         return FrameJob("photo",src,mat.spec(),text,mat.watermark,mat.outside,
             FrameStyle(mat.brand ?: brand, chineseFontPath, mat.png, false, photo.day.toString(),
-                mat.recipe.title, mat.recipe.parameters, mat.film120, mat.phone, mat.bodyPng, mat.mask, mat.zoom, mat.panX, mat.panY,
-                mat.captionLayout, mat.watermarkStyle.takeIf { mat.watermark.isNotBlank() }, mat.position), photo.name)
+                mat.recipe.title, mat.recipe.parameters, mat.film120, mat.phone, legacyBody, mat.mask, mat.zoom, mat.panX, mat.panY,
+                mat.captionLayout, mat.watermarkStyle.takeIf { mat.watermark.isNotBlank() }, mat.position,
+                mat.selection.takeIf { mat.bodyPng == null },photo.camera), photo.name)
     }
 
     suspend fun send(context: Context, session: QuickClient, db: CatalogHandle, photo: Photo, mat: Mat,
@@ -123,8 +135,11 @@ object CoreBridge {
                 input.use { stream -> file.outputStream().use { stream.copyTo(it) } }
                 PhotoSource(file.path,photo.edits())
             } else stage(context,dir,0,photo,if (delivery == Delivery.PREVIEW2048) 2048 else 0)
-            val item = QuickUpload(photo.name,frameJob(photo,src,mat),delivery)
-            session.sendBatch(listOf(item),dir.path,db).single().error == null
+            val devices = if (delivery == Delivery.RENDERED_JPG && mat.kind == FrameKind.CAMERA_FLIP) context.deviceStore() else null
+            devices.use {
+                val item = QuickUpload(photo.name,frameJob(context,photo,src,mat),delivery,it)
+                session.sendBatch(listOf(item),dir.path,db).single().error == null
+            }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) {
             db.recordQuickTransfer("send",session.peer(),photo.name,0uL,"failed","原文件不可用，请检查授权")
@@ -147,8 +162,12 @@ object CoreBridge {
             val output = if (layout == null) {
                 val src = sources.single()
                 val photo = photos.single()
-                val job = frameJob(photo,src,mat).copy(sequence = sequence)
-                val row = exportBatch(listOf(job),dir.path,mat.spec(),OutputSpec(format,quality.toUByte(),edge.toUInt(),displayP3,preserveExif && !preview,adobe),null,token,nameTemplate).single()
+                val job = frameJob(context,photo,src,mat).copy(sequence = sequence)
+                val devices = if (mat.kind == FrameKind.CAMERA_FLIP) context.deviceStore() else null
+                val row = devices.use {
+                    exportBatch(listOf(job),dir.path,mat.spec(),OutputSpec(format,quality.toUByte(),edge.toUInt(),
+                        displayP3,preserveExif && !preview,adobe),null,token,nameTemplate,it).single()
+                }
                 File(checkNotNull(row.outputPath) { row.failure ?: "渲染失败" })
             } else {
                 val file = File(dir,"collage")

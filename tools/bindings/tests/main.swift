@@ -46,3 +46,33 @@ if let clip = ProcessInfo.processInfo.environment["PIKA_TEST_MP4"] {
     precondition(info.presentationTimestampUs == 500000 && info.videoLength > 0)
 }
 print("Swift TIFF 与配对标识通过")
+
+let devices = try DeviceStoreHandle(path: dir.appending(path: "devices.sqlite").path)
+precondition(deviceRegistry().filter { $0.status == .missing }.count == 117)
+let png = try devices.readDevicePng(asset: "pikafolio-camera.png")
+let rect = deviceRegistry()[0].rect
+let selection = DeviceSelection(cameraId: "auto", finish: nil, viewMode: "base")
+let model = "LEICA M11"
+let key = try devices.resolveDevice(selection: selection, model: model).asset
+precondition(key == "leica-m11.png")
+_ = try devices.importDevicePng(asset: key, rect: rect, png: png, customName: nil, family: "camera")
+_ = try devices.importDevicePng(asset: "", rect: rect, png: png, customName: "私有", family: "camera")
+let pack = dir.appending(path: "device.pikabodies")
+let report = try devices.exportPikabodies(path: pack.path)
+precondition(report.exportedCount == 1 && report.skippedCustomCount == 1)
+try devices.removeDeviceBody(asset: key)
+let summary = try devices.inspectPikabodies(path: pack.path)
+let restored = try devices.importPikabodies(path: pack.path)
+precondition(summary.added == 1 && summary == restored)
+var deviceJob = plain
+deviceJob.style = FrameStyle(brand: nil, fontPath: nil, watermarkPng: nil, watermarkLeft: false, date: nil,
+                             recipe: nil, parameters: nil, film120: false, phone: false, bodyPng: nil, maskPng: nil,
+                             zoom: nil, panX: 0, panY: 0, device: selection, cameraModel: model)
+deviceJob.filename = "device.png"
+var deviceFrame = clean
+deviceFrame.kind = .cameraFlip
+let result = try exportBatch(jobs: [deviceJob], directory: dir.path, global: deviceFrame,
+                             output: .init(format: .png, jpegQuality: 92, longEdge: 800),
+                             previous: nil, token: token, deviceStore: devices)
+precondition(result[0].outputPath != nil)
+print("Swift 设备素材包、私有过滤与取景通过")

@@ -82,6 +82,8 @@ pub struct QuickUpload {
     pub filename: String,
     pub job: FrameJob,
     pub delivery: Delivery,
+    #[uniffi(default=None)]
+    pub device_store: Option<Arc<DeviceStoreHandle>>,
 }
 #[derive(uniffi::Record)]
 pub struct QuickResult {
@@ -361,6 +363,7 @@ impl QuickClient {
                         None,
                         ExportToken::new(),
                         None,
+                        upload.device_store,
                     )?
                     .pop()
                     .ok_or_else(bad)?;
@@ -742,6 +745,7 @@ mod tests {
         .map(|delivery| QuickUpload {
             filename: "山.png".into(),
             delivery,
+            device_store: None,
             job: FrameJob {
                 id: "p".into(),
                 source: PhotoSource {

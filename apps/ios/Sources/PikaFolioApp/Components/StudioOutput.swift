@@ -64,7 +64,7 @@ struct StudioOutput: View {
     @State private var video: URL?
     private var fileOutput: Bool { store.output.format == .webp || store.output.format == .tiff16 }
     @State private var files: [URL] = []
-    @State private var directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    @State private var directory = PreviewCache.exports.appending(path: UUID().uuidString)
     @State private var completed: Set<String> = []
     @State private var failures: [String:String] = [:]
     @State private var active: ExportToken?

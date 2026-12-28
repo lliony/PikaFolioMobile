@@ -3,7 +3,8 @@ import Foundation
 public enum PreviewCache {
     public static var directory: URL { FileManager.default.temporaryDirectory.appending(path: "PikaPreviews") }
 
-    public static func clear() throws -> Int64 { try clear(directory) }
+    public static var exports: URL { FileManager.default.temporaryDirectory.appending(path: "PikaTempExports") }
+    public static func clear() throws -> Int64 { try clear(directory) + clear(exports) }
 
     static func clear(_ root: URL) throws -> Int64 {
         let manager = FileManager.default
