@@ -39,6 +39,8 @@ import uniffi.pika_core.Album
 class StudioState : ViewModel() {
     var deviceFocus by mutableStateOf<String?>(null)
     var deviceRevision by mutableIntStateOf(0)
+    var multiSelect by mutableStateOf(false)
+    var notice by mutableStateOf("")
     var catalog by mutableStateOf<CatalogHandle?>(null)
     var tags by mutableStateOf(emptyList<Album>())
     var tagIds by mutableStateOf(emptySet<Long>())
@@ -133,6 +135,40 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
     val global = state.global
     val overrides = state.overrides
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
+    val scope = rememberCoroutineScope()
+    val multiPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                val dir = context.filesDir.resolve("received").apply { mkdirs() }
+                uris.mapNotNull { uri ->
+                    runCatching {
+                        val mime = context.contentResolver.getType(uri).orEmpty()
+                        val ext = when {
+                            mime.contains("png", true) -> "png"
+                            mime.contains("webp", true) -> "webp"
+                            else -> "jpg"
+                        }
+                        val target = java.io.File(dir, "import-${System.currentTimeMillis()}-${java.util.UUID.randomUUID().toString().take(6)}.$ext")
+                        checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                            target.outputStream().use { input.copyTo(it) }
+                        }
+                        val base = receivedPhoto(target)
+                        state.catalog?.importPhoto(context, base) ?: base
+                    }.getOrNull()
+                }
+            }
+            imported.forEach { state.received[it.uri] = it }
+            if (imported.isNotEmpty()) state.notice = "已导入 ${imported.size} 张照片"
+            else state.error = "未能导入所选照片，请重试"
+        }
+    }
+    LaunchedEffect(state.notice) {
+        if (state.notice.isNotEmpty()) {
+            delay(2400)
+            state.notice = ""
+        }
+    }
     LifecycleResumeEffect(Unit) {
         refresh++
         onPauseOrDispose { state.saveDraft() }
@@ -230,8 +266,9 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
     BackHandler(tab != 0 && state.deviceFocus == null) { tab = 0 }
     Box(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding()) {
         val focus = state.deviceFocus
+        val hideIsland = focus != null || (tab == 0 && state.multiSelect)
         val hidden = if (focus == null) Modifier else Modifier.clearAndSetSemantics {}.alpha(0f)
-        Box(hidden.fillMaxSize().padding(bottom = 74.dp)) {
+        Box(hidden.fillMaxSize().padding(bottom = if (hideIsland) 0.dp else 74.dp)) {
             if (tab == 2) SettingsScreen(state,dark,toggleTheme)
             else if (tab == 1) ExportStudioScreen(state,queue, global, overrides, update) { tab = 0 }
             else GalleryScreen(state, photos, device, message, {
@@ -239,7 +276,15 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
                 device = !device
                 source = emptyList()
                 if (device && repo.access() == Access.Denied) launcher.launch(repo.permissions)
-            }, { launcher.launch(repo.permissions) }, update) { viewing = it.uri }
+            }, { launcher.launch(repo.permissions) }, {
+                multiPicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }, update) { viewing = it.uri }
+        }
+        if (state.notice.isNotEmpty()) {
+            Box(Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
+                .shadow(6.dp, Pill).background(c.text, Pill).padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Text(state.notice, color = c.bg, fontSize = 12.sp, maxLines = 1)
+            }
         }
         if (focus != null) {
             Box(Modifier.fillMaxSize().pointerInput(Unit) {
@@ -247,7 +292,7 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
             }) {
                 DeviceLibraryScreen(state,focus)
             }
-        } else BoxWithConstraints(Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp, vertical = 9.dp)
+        } else if (!hideIsland) BoxWithConstraints(Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp, vertical = 9.dp)
             .widthIn(max = 410.dp).shadow(10.dp, Pill).background(c.surface).padding(5.dp)) {
             val cell = maxWidth / 3
             val compact = cell < 106.dp

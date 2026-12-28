@@ -156,6 +156,22 @@ Page({
     this.persist()
     this.refresh()
   },
+  goGallery() {
+    wx.reLaunch({ url: '/pages/gallery/gallery' })
+  },
+  dropCurrent() {
+    const photo = this.data.list[this.data.index]
+    if (!photo) return
+    db.update([photo.id], { queue: false })
+    const next = queue()
+    this.setData({
+      list: next,
+      index: Math.max(0, Math.min(this.data.index, next.length - 1)),
+    })
+    this.persist()
+    this.refresh()
+    toast('已移出导出队列')
+  },
   onReady() {
     this.preview()
   },

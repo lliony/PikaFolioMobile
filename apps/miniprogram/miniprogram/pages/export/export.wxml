@@ -19,7 +19,11 @@
         </scroll-view>
         <view class="pill">{{frameName}}</view>
       </view>
-      <canvas type="2d" id="preview" style="width:{{width}}px;height:{{height}}px" class="art" bindtouchstart="dragStart" catchtouchmove="dragMove" bindtouchend="dragEnd" bindtouchcancel="dragEnd"/>
+      <view wx:if="{{mode && list.length<2}}" class="empty">
+        <view>拼图至少需要 2 张照片</view>
+        <button class="primary section" bindtap="goGallery">前往图库选片</button>
+      </view>
+      <canvas wx:else type="2d" id="preview" style="width:{{width}}px;height:{{height}}px" class="art" bindtouchstart="dragStart" catchtouchmove="dragMove" bindtouchend="dragEnd" bindtouchcancel="dragEnd"/>
       <view wx:if="{{error}}" class="pill error" bindtap="preview">{{error}}</view>
     </view>
     <scroll-view wx:if="{{mode}}" scroll-x class="rail">
@@ -37,6 +41,7 @@
           <view class="pill">裁切 · {{crops[(mode && placements[list[index].id] ? placements[list[index].id].ratio : list[index].ratio)]}}</view>
         </picker>
         <view class="pill" wx:if="{{!mode}}" bindtap="scope">{{override?'单图覆写 · 恢复全局':'全局生效 · 单图覆写'}}</view>
+        <view class="pill" wx:if="{{!mode}}" bindtap="dropCurrent">移出队列</view>
         <block wx:else>
           <view class="pill" bindtap="move">{{moving>=0?'点另一张交换':'交换格子'}}</view>
           <view class="pill" wx:if="{{kind==='freeform'}}" bindtap="resetLayer">重置当前图层</view>

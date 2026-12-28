@@ -154,7 +154,14 @@ fun ExportStudioScreen(
                             y = (layer.y + delta.y/span).coerceIn(0.0,1.0))
                     }
                 }
-                key(state.deviceRevision) { Artwork(if (collage) queue else listOf(photo),mat,kind.takeIf { collage },layers,drag) }
+                if (collage && queue.size < 2) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("拼图至少需要 2 张照片", color = c.secondary, fontSize = 13.sp)
+                        Capsule("前往图库选片", primary = true, onClick = gallery)
+                    }
+                } else {
+                    key(state.deviceRevision) { Artwork(if (collage) queue else listOf(photo),mat,kind.takeIf { collage },layers,drag) }
+                }
                 Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     LazyRow(Modifier.weight(1f),horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         items(queue, key = { it.uri }) { item ->
@@ -211,6 +218,10 @@ fun ExportStudioScreen(
                 if (cropping) CropSheet(photo,update) { cropping = false }
                 Capsule(if (local) "单图覆写" else "全局生效", selected = local) {
                     if (local) overrides.remove(photo.uri) else overrides[photo.uri] = mat
+                }
+                Capsule("移出队列") {
+                    update(photo.copy(queued = false))
+                    state.notice = "已将当前照片移出导出队列"
                 }
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {

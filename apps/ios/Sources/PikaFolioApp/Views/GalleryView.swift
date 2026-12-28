@@ -42,7 +42,7 @@ public struct GalleryView: View {
             if store.isMultiSelect {
                 batchCapsuleBar(p)
                     .padding(.horizontal, 14)
-                    .padding(.bottom, 76)
+                    .padding(.bottom, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -323,9 +323,13 @@ public struct GalleryView: View {
     }
 
     private func batchCapsuleBar(_ p: PikaPalette) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let allSelected = !store.filteredAssets.isEmpty && store.selectedBatchIds.count >= store.filteredAssets.count
+        return ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 14) {
-            Button("全选") { store.selectedBatchIds = Set(store.filteredAssets.map(\.id)) }
+            Button(allSelected ? "取消全选" : "全选") {
+                if allSelected { store.selectedBatchIds.removeAll() }
+                else { store.selectedBatchIds = Set(store.filteredAssets.map(\.id)) }
+            }
             Text("已选 \(store.selectedBatchIds.count) 张")
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(.white)
@@ -374,6 +378,13 @@ public struct GalleryView: View {
                     .background(Capsule().fill(Color(hex: 0xDDBD8B)))
             }
             .buttonStyle(PikaScaleButtonStyle())
+            Button("移出导出") {
+                for id in store.selectedBatchIds where store.queuedAssets.contains(where: { $0.id == id }) {
+                    store.toggleQueue(for: id)
+                }
+                store.selectedBatchIds.removeAll()
+                store.isMultiSelect = false
+            }
             Button("模板重命名") { renaming = true }
             Button("移除导入") { removing = true }.disabled(!store.selectedPhotos.contains { $0.localIdentifier != nil })
             }.disabled(store.selectedBatchIds.isEmpty)

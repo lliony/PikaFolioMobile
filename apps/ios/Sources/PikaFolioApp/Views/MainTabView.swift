@@ -33,7 +33,7 @@ public struct MainTabView: View {
                 case .export:
                     if store.queuedAssets.isEmpty {
                         Button("队列为空 · 前往图库选片") { selectedTab = .gallery }.tint(p.accent)
-                    } else { ExportStudioView(store: store) }
+                    } else { ExportStudioView(store: store, onGoGallery: { selectedTab = .gallery }) }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -41,7 +41,7 @@ public struct MainTabView: View {
             .accessibilityHidden(devices.focus != nil)
             if let focus = devices.focus {
                 DeviceLibraryView(p: p, focus: focus)
-            } else if presentedViewerId == nil {
+            } else if presentedViewerId == nil && !(selectedTab == .gallery && store.isMultiSelect) {
                 HStack(spacing: 2) {
                     tabButton(.gallery, title: "图库", icon: "photo.on.rectangle.angled", badge: nil, palette: p)
                     tabButton(.export, title: "导出", icon: "rectangle.inset.filled", badge: store.queuedAssets.count, palette: p)

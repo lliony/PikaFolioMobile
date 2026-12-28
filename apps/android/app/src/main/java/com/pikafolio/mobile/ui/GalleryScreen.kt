@@ -30,11 +30,12 @@ import kotlinx.coroutines.*
 @Composable
 fun GalleryScreen(
     state: StudioState, photos: List<Photo>, device: Boolean, message: String,
-    switchSource: () -> Unit, permissions: () -> Unit, update: (Photo) -> Unit, open: (Photo) -> Unit
+    switchSource: () -> Unit, permissions: () -> Unit, importPhotos: () -> Unit, update: (Photo) -> Unit, open: (Photo) -> Unit
 ) {
     val c = Pika.current
-    var multi by remember(device) { mutableStateOf(false) }
+    var multi by state::multiSelect
     var selected by remember(device) { mutableStateOf(setOf<String>()) }
+    DisposableEffect(device) { onDispose { state.multiSelect = false } }
     val tagsOpen = remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     var dialog by remember { mutableStateOf("") }
@@ -157,12 +158,18 @@ fun GalleryScreen(
     }
     BackHandler(multi) { multi = false; selected = emptySet() }
     Column {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(LocalContext.current.applicationInfo.icon, null, Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)))
             Column(Modifier.weight(1f).padding(start = 8.dp).clickable(onClick = switchSource)) {
                 Text("PikaFolio", style = MaterialTheme.typography.headlineSmall, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${if (device) "系统相册" else "示例画册"} · ${photos.size} 张", color = c.secondary, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${if (device) "系统相册" else "示例画册"} · ${photos.size} 张", color = c.secondary, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Outlined.KeyboardArrowDown, "切换图库来源", Modifier.size(14.dp), tint = c.secondary)
+                }
+            }
+            IconButton(importPhotos) {
+                Icon(Icons.Outlined.AddPhotoAlternate, "从相册导入多张照片", tint = c.accent)
             }
             IconButton({ state.enqueue(chosenPhotos) }) {
                 Box {
@@ -180,7 +187,12 @@ fun GalleryScreen(
         }
         Rail {
             Capsule("视图与筛选",selected = state.hideRejected || state.kind != "all" || state.camera.isNotEmpty() || state.lens.isNotEmpty()) { dialog = "筛选" }
-            if (multi) Capsule("全选") { selected = filtered.map { it.uri }.toSet() }
+            if (multi) {
+                val allSelected = filtered.isNotEmpty() && selected.size >= filtered.size
+                Capsule(if (allSelected) "取消全选" else "全选", selected = allSelected) {
+                    selected = if (allSelected) emptySet() else filtered.map { it.uri }.toSet()
+                }
+            }
             listOf("全部", "留旗", "四星+", "待导出", "RAW+JPG", "器材").forEachIndexed { i, label ->
                 Capsule(label, selected = filter == i) { state.filter = i; state.change { it.savePreference("filter",i.toString()) } }
             }
@@ -262,9 +274,21 @@ fun GalleryScreen(
                 Capsule("快传 · ${chosenPhotos.size}",primary = true) { state.enqueue(chosenPhotos) }
                 Capsule("打标") { tagsOpen.value = true }
                 listOf("评分","集合","模板重命名","移除导入").forEach { action -> Capsule(action) { dialog = action } }
-                listOf("留旗","加入导出").forEachIndexed { i, label ->
+                listOf("留旗","加入导出","移出导出").forEachIndexed { i, label ->
                     Capsule("$label · ${selected.size}") {
-                        photos.filter { it.uri in selected }.forEach { update(if (i == 0) it.copy(flag = 1) else it.copy(queued = it.kind != "video")) }
+                        val targets = photos.filter { it.uri in selected }
+                        targets.forEach {
+                            update(when (i) {
+                                0 -> it.copy(flag = 1)
+                                1 -> it.copy(queued = it.kind != "video")
+                                else -> it.copy(queued = false)
+                            })
+                        }
+                        state.notice = when (i) {
+                            0 -> "已留旗 ${targets.size} 张"
+                            1 -> "已加入 ${targets.count { it.kind != "video" }} 张到导出队列"
+                            else -> "已从导出队列移出 ${targets.size} 张"
+                        }
                         selected = emptySet()
                         multi = false
                     }

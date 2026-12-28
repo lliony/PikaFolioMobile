@@ -27,8 +27,10 @@ public struct ExportStudioView: View {
     @State private var showPosition = false
     @State private var reset = false
     @State private var showExportSheet = false
-    public init(store: PikaStore) {
+    let onGoGallery: () -> Void
+    public init(store: PikaStore, onGoGallery: @escaping () -> Void = {}) {
         self.store = store
+        self.onGoGallery = onGoGallery
     }
 
     private var queue: [PhotoAsset] { store.isCollageMode ? store.collageAssets : store.queuedAssets }
@@ -54,6 +56,21 @@ public struct ExportStudioView: View {
             // Full-Bleed Wide Matting Preview Stage
             ZStack {
                 stageBackground(p)
+                if store.isCollageMode && queue.count < 2 {
+                    VStack(spacing: 10) {
+                        Text("拼图至少需要 2 张照片")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(p.textSub)
+                        Button { onGoGallery() } label: {
+                            PikaCeramicPill(palette: p, isActive: true) {
+                                Text("前往图库选片")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(p.accent)
+                            }
+                        }
+                        .buttonStyle(PikaScaleButtonStyle())
+                    }
+                } else {
                 NativePreview(job: store.isCollageMode ? store.work()[0] : StudioTask(assets: [photo], border: spec, layout: nil))
                     .id(devices.revision)
                     .overlay {
@@ -77,6 +94,7 @@ public struct ExportStudioView: View {
                     .padding(.horizontal, 6)
                     .padding(.top, 47)
                     .padding(.bottom, 12)
+                }
 
                 VStack {
                     HStack {
@@ -157,6 +175,18 @@ public struct ExportStudioView: View {
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(store.exportScope == .single ? p.accent : p.textSub)
                             }
+                        }
+                    }
+                    .buttonStyle(PikaScaleButtonStyle())
+
+                    Button {
+                        store.toggleQueue(for: photo.id)
+                        activeIndex = max(0, min(activeIndex, store.queuedAssets.count - 1))
+                    } label: {
+                        PikaCeramicPill(palette: p) {
+                            Text("移出队列")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(p.textSub)
                         }
                     }
                     .buttonStyle(PikaScaleButtonStyle())

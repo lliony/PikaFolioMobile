@@ -16,6 +16,7 @@ Page({
     set: 0,
     sets: ['全部集合'],
     multi: false,
+    allSelected: false,
     ids: [] as string[],
     stack: true,
     groups: [] as { date: string; day: string; month: string; key: string; items: Tile[] }[],
@@ -55,9 +56,11 @@ Page({
       }
       group.items.push(tile)
     }
+    const visibleIds = groups.reduce((acc, g) => acc.concat(g.items.map((item) => item.id)), [] as string[])
     this.setData({
       groups,
       total: list.length,
+      allSelected: visibleIds.length > 0 && visibleIds.every((id) => ids.includes(id)),
       count: queue().length,
       theme: theme(),
       sets: ['全部集合', ...db.state.sets.map((s) => s.name)],
@@ -81,7 +84,12 @@ Page({
     this.refresh()
   },
   multi() {
-    this.setData({ multi: !this.data.multi, ids: [] })
+    this.setData({ multi: !this.data.multi, ids: [], allSelected: false })
+    this.refresh()
+  },
+  selectAll() {
+    const visibleIds = this.data.groups.reduce((acc, g) => acc.concat(g.items.map((item) => item.id)), [] as string[])
+    this.setData({ ids: this.data.allSelected ? [] : visibleIds })
     this.refresh()
   },
   tap(e: Tap) {
@@ -118,14 +126,17 @@ Page({
       })
     db.update(ids, k === 'keep' ? { flag: 1 } : { queue: k === 'add' })
     this.multi()
-    toast('已更新 ' + ids.length + ' 张')
+    toast(k === 'add' ? '已加入 ' + ids.length + ' 张到导出队列' : k === 'remove' ? '已移出 ' + ids.length + ' 张' : '已留旗 ' + ids.length + ' 张')
   },
   go(e: Tap) {
     open(ds(e).page)
   },
   async album() {
+    const before = db.state.photos.length
     await importAlbum()
+    const added = Math.max(0, db.state.photos.length - before)
     this.setData({ filter: 0, set: 0, query: '' })
     this.refresh()
+    if (added > 0) toast('已导入 ' + added + ' 张照片')
   },
 })

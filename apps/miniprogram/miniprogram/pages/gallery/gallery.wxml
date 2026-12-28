@@ -24,7 +24,8 @@
   <view class="row note sorting">
     <picker class="grow cut" range="{{sets}}" value="{{set}}" bindchange="change" data-key="set"><view class="row"><text class="cut">{{sets[set]}}</text><image class="icon" src="/icons/down.svg"/></view></picker>
     <picker range="{{sorts}}" value="{{sort}}" bindchange="change" data-key="sort"><view class="row">{{sorts[sort]}}<image class="icon" src="/icons/down.svg"/></view></picker>
-    <view class="stack" bindtap="stack">{{stack?'展开连拍':'堆叠连拍'}}</view>
+    <view wx:if="{{multi}}" class="stack" bindtap="selectAll">{{allSelected?'取消全选':'全选'}}</view>
+    <view wx:else class="stack" bindtap="stack">{{stack?'展开连拍':'堆叠连拍'}}</view>
   </view>
   <view wx:for="{{groups}}" wx:key="key" wx:for-item="group">
     <view class="row date">
