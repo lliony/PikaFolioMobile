@@ -52,3 +52,19 @@ export function geometry(r: number, s: Style) {
   const photo: Rect = { x: pad, y: pad, w, h }
   return { photo, height: h + 2 * pad + footer, footer, pad }
 }
+
+export function devicePlacement(
+  stage: Rect,
+  image: { width: number; height: number },
+  rect: Rect & { radius: number },
+) {
+  const rotate270 = (stage.w < stage.h) !== (image.width < image.height)
+  const ratio = rotate270 ? image.height / image.width : image.width / image.height
+  const w = Math.min(stage.w, stage.h * ratio),
+    h = w / ratio
+  const x = stage.x + (stage.w - w) / 2,
+    y = stage.y + (stage.h - h) / 2
+  const r = rotate270 ? { x: rect.y, y: 1 - rect.x - rect.w, w: rect.h, h: rect.w } : rect
+  const screen = { x: x + r.x * w, y: y + r.y * h, w: r.w * w, h: r.h * h }
+  return { rotate270, frame: { x, y, w, h }, screen, radius: rect.radius * Math.min(screen.w, screen.h) }
+}

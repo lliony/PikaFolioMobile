@@ -90,7 +90,16 @@
             <view class="pill {{t.scan===item?'active':''}}" wx:for="{{['135','120']}}" wx:key="*this" data-k="scan" data-v="{{item}}" bindtap="setting">{{item}}</view>
           </block>
           <input wx:if="{{t.frame==='fuji-recipe'}}" class="grow" value="{{t.recipe}}" data-k="recipe" bindinput="field"/>
-          <input wx:if="{{t.frame==='camera-flip'}}" class="grow" value="{{t.device}}" data-k="device" bindinput="field"/>
+          <view wx:if="{{t.frame==='camera-flip'}}" class="grow">
+            <picker range="{{bodyLabels}}" value="{{bodyIndex}}" bindchange="selectBody">
+              <view class="between pill"><text class="grow cut">{{bodyLabel}}</text><text>切换机身 ﹀</text></view>
+            </picker>
+            <view class="between missing" wx:if="{{missing}}">
+              <text class="grow note">该视图尚未安装，暂用通用机身</text>
+              <button class="primary" bindtap="importBody">前往导入</button>
+            </view>
+            <input wx:if="{{t.device!=='Pika X'}}" class="extras" placeholder="机身题字" value="{{t.device}}" data-k="device" bindinput="field"/>
+          </view>
           <slider wx:if="{{t.frame==='journey'}}" class="grow" min="1" max="3" step="0.1" value="{{t.zoom}}" data-k="zoom" bindchange="field"/>
         </view>
       </block>

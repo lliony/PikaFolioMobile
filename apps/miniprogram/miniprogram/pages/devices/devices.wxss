@@ -1,0 +1,12 @@
+.subnav .heading { font-size: 30rpx; }
+.entry { padding: 20rpx 0; border-bottom: 1px solid var(--line); word-break: break-all; }
+.entry:last-child { border: 0; }
+.entry button:not([size]) { background-color: var(--sub); }
+.link { color: var(--accent); font-weight: 600; }
+button.delete:not([size]), .warning { color: var(--reject); }
+.preview { position: relative; margin: 22rpx auto; overflow: hidden; background: var(--stage); }
+.preview image { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.outline { position: absolute; box-sizing: border-box; border: 2px solid #edb96d; background: #edb96d44; }
+.field { margin: 12rpx 0; }
+.field text { width: 92rpx; }
+.field input { text-align: center; }

@@ -1,0 +1,59 @@
+<view class="screen {{theme}}" style="padding-top:{{navTop}}px">
+  <view class="row subnav" style="min-height:{{navHeight}}px;padding-right:{{capsuleRight}}px">
+    <button class="circle" aria-label="返回" bindtap="back"><image class="icon" src="/icons/back.svg"/></button>
+    <view class="heading">设备边框素材库</view>
+  </view>
+  <view wx:if="{{path}}" class="panel">
+    <picker range="{{targets}}" value="{{target}}" bindchange="targetChange">
+      <view class="between"><text class="grow cut">{{targets[target]}}</text><text class="link">选择视图</text></view>
+    </picker>
+    <view class="row section" wx:if="{{!target}}">
+      <input class="grow" placeholder="私有机身名称" maxlength="40" value="{{privateName}}" bindinput="nameChange"/>
+      <button bindtap="family">{{phone?'手机':'相机'}} · 切换</button>
+    </view>
+    <view class="preview" style="{{frameStyle}}">
+      <image src="{{path}}" mode="scaleToFill"/>
+      <view class="outline" style="{{screenStyle}}"></view>
+    </view>
+    <view class="note">屏幕区域 · 百分比，每次微调 0.1%</view>
+    <view class="warning" wx:if="{{warning}}">{{warning}}，手机可能遮挡照片</view>
+    <view class="row field" wx:for="{{fields}}" wx:key="*this">
+      <text>{{item}}</text>
+      <button class="circle" aria-label="减少{{item}}" data-i="{{index}}" data-step="-0.1" bindtap="adjust">−</button>
+      <input class="grow mono" type="digit" aria-label="{{item}}百分比" value="{{values[index]}}" data-i="{{index}}" bindinput="adjust"/>
+      <button class="circle" aria-label="增加{{item}}" data-i="{{index}}" data-step="0.1" bindtap="adjust">+</button>
+    </view>
+    <view class="row section">
+      <button disabled="{{busy}}" bindtap="cancel">取消</button>
+      <button class="primary grow" loading="{{busy}}" disabled="{{busy}}" bindtap="save">保存机身</button>
+    </view>
+  </view>
+  <block wx:else>
+    <view class="panel">
+      <view class="between">
+        <view><view class="heading">本机已装 {{count}} 个</view><text class="mono note">{{space}} / 20 MiB</text></view>
+        <button bindtap="backup" disabled="{{busy||!count}}">备份</button>
+      </view>
+      <view class="row section">
+        <button class="primary grow" disabled="{{busy}}" bindtap="batch">导入素材包</button>
+        <button class="grow" disabled="{{busy}}" bindtap="choose">单图 PNG</button>
+      </view>
+      <view class="note">{{busy?'处理中，请稍候…':'微信聊天选 .pikabodies（≤32 MiB）或相册选透明 PNG（2–2048 px，≤18 MiB）。私有机身仅留本机。'}}</view>
+    </view>
+    <view class="row">
+      <input class="grow" placeholder="搜索品牌、机型或配色" value="{{query}}" bindinput="search"/>
+      <picker range="{{brands}}" value="{{brand}}" bindchange="brandChange"><view class="pill">{{brands[brand]}} ﹀</view></picker>
+    </view>
+    <view class="panel">
+      <view class="note" wx:if="{{!list.length}}">暂无匹配视图，请更换品牌或关键词。</view>
+      <view class="row entry" wx:for="{{list}}" wx:key="name">
+        <view class="grow">
+          <view class="{{focus===item.name?'link':''}}">{{item.label}}</view>
+          <view class="note">{{focus===item.name?'当前视图 · ':''}}{{item.note}}</view>
+        </view>
+        <button wx:if="{{item.brand!=='私有'}}" disabled="{{busy}}" data-name="{{item.name}}" bindtap="choose">{{item.installed?'替换':'导入'}}</button>
+        <button class="delete" wx:if="{{item.installed}}" disabled="{{busy}}" data-name="{{item.name}}" bindtap="remove">删除</button>
+      </view>
+    </view>
+  </block>
+</view>

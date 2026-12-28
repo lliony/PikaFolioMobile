@@ -1,5 +1,5 @@
 <view class="island row" style="bottom:calc({{bottom}}px + 16rpx)">
-  <view class="slider {{(destination||active)==='export'?'right':''}}">
+  <view class="slider {{destination||active}}">
   </view>
   <view class="tab row" aria-label="图库" data-page="gallery" bindtap="go" aria-role="button">
     <image class="icon" src="/icons/gallery.svg"/>
@@ -9,5 +9,9 @@
     <image class="icon" src="/icons/export.svg"/>
     导出
     <text class="count">{{count>99?'99+':count}}</text>
+  </view>
+  <view class="tab row" aria-label="设置" data-page="settings" bindtap="go" aria-role="button">
+    <image class="icon" src="/icons/settings.svg"/>
+    设置
   </view>
 </view>

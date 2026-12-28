@@ -100,6 +100,7 @@ export interface Style {
   scan: string
   zoom: number
   device: string
+  deviceView?: string
 }
 export const defaults: Style = {
   frame: 'brand',
@@ -118,6 +119,7 @@ export const defaults: Style = {
   scan: '135',
   zoom: 1,
   device: 'Pika X',
+  deviceView: '',
 }
 export const full = { x: 0, y: 0, w: 1, h: 1 }
 export const labels = (obj: Record<string, string>) =>

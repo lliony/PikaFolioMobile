@@ -1,18 +1,21 @@
 <view class="screen {{theme}}" style="padding-top:{{navTop}}px">
   <view class="row subnav" style="min-height:{{navHeight}}px;padding-right:{{capsuleRight}}px">
-    <button class="circle" aria-label="返回" bindtap="back">
-      <image class="icon" src="/icons/back.svg"/>
-    </button>
-    <view class="heading">设置与诊断</view>
+    <image class="app-icon" src="/icons/app-icon.svg" aria-label="PikaFolio"/>
+    <view class="serif">设置</view>
   </view>
   <view class="panel">
-    <view class="row">
-      <image class="app-icon-lg" src="/icons/app-icon.svg" aria-label="PikaFolio"/>
+    <view class="between">
       <view class="grow">
-        <view class="serif">PikaFolio</view>
-        <view class="note">微信小程序 · 1.0.0 · {{count}} 张作品</view>
+        <view class="heading">设备边框素材库</view>
+        <view class="note">已装 {{installed}} / 117 视图 · 私有 {{custom}}</view>
       </view>
+      <button class="primary" bindtap="manage">管理</button>
     </view>
+    <view class="meter"><view style="width:{{percent}}%"></view></view>
+    <view class="between note"><text>本机占用</text><text class="mono">{{space}} / 20 MiB</text></view>
+  </view>
+  <view class="panel">
+    <view class="between">局域网快传<button bindtap="quick">连接桌面端</button></view>
     <view class="between section">
       外观
       <button class="primary" bindtap="toggle">{{theme==='dark'?'黑曜香槟':'白纸古铜'}} · 切换</button>
@@ -24,7 +27,7 @@
   </view>
   <view class="panel">
     <view class="heading">本地隐私</view>
-    <view class="note section">导入照片、标签和模板保存在微信本地空间。清除小程序数据会移除这些副本。仅在手动快传时向配对的桌面端发送照片。导出到系统相册需要写入权限。</view>
+    <view class="note section">导入照片、机身、标签和模板保存在微信本地空间。清除小程序数据会移除这些副本。快传仅向配对的桌面端发送照片。转发备份会分享已登记机身，不包含私有机身。导出到系统相册需要写入权限。</view>
     <view class="note section">诊断仅含版本、平台、主题、图库和队列计数。排除照片、路径、地址、PIN 与令牌。</view>
     <button bindtap="copy">复制脱敏诊断</button>
   </view>
@@ -32,4 +35,6 @@
     <view class="heading">开源与商标</view>
     <view class="note section">快传校验使用 js-sha256 1.1.0（MIT，Chen, Yi-Cyuan）。Leica、Sony、Fujifilm、Canon、Nikon、Hasselblad 和 Apple 的名称与标识归各权利人所有，仅用于注明拍摄器材，不代表合作或背书。</view>
   </view>
+  <view class="note version">PikaFolio · 1.0.0 · {{count}} 张作品</view>
+  <floating-tab-bar active="settings" count="{{queued}}"/>
 </view>

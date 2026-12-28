@@ -217,3 +217,4 @@
   .card { height: 128rpx; }
   .frameGrid .card { height: 140rpx; }
 }
+.missing { margin-top: 12rpx; padding: 12rpx 18rpx; background: var(--sub); border-radius: 28rpx; }
