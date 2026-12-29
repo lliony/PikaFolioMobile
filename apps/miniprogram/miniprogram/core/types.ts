@@ -1,3 +1,5 @@
+import { ColorAdjust, defaultColor } from './lut'
+export { ColorAdjust, defaultColor }
 export const frames = {
   brand: '品牌画框',
   polaroid: '拍立得',
@@ -101,6 +103,7 @@ export interface Style {
   zoom: number
   device: string
   deviceView?: string
+  color?: ColorAdjust
 }
 export const defaults: Style = {
   frame: 'brand',
@@ -120,6 +123,7 @@ export const defaults: Style = {
   zoom: 1,
   device: 'Pika X',
   deviceView: '',
+  color: { ...defaultColor },
 }
 export const full = { x: 0, y: 0, w: 1, h: 1 }
 export const labels = (obj: Record<string, string>) =>

@@ -834,6 +834,7 @@ dependencies = [
  "pika-domain",
  "pika-export",
  "pika-render",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

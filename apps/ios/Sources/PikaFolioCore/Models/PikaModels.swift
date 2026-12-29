@@ -197,6 +197,29 @@ public struct BorderSpec: Codable, Equatable, Sendable {
     public var captionLayout: Int?
     public var watermarkStyle: Int?
     public var watermarkSlot: Int?
+    public var lutPath: String?
+    public var lutStrength: Double?
+    public var exposure: Double?
+    public var contrast: Double?
+    public var highlights: Double?
+    public var shadows: Double?
+    public var temp: Double?
+    public var tint: Double?
+    public var vibrance: Double?
+    public var saturation: Double?
+
+    public var hasColorAdjust: Bool {
+        lutPath != nil || abs(exposure ?? 0) > 1e-4 || abs(contrast ?? 0) > 1e-4 ||
+        abs(highlights ?? 0) > 1e-4 || abs(shadows ?? 0) > 1e-4 ||
+        abs(temp ?? 0) > 1e-4 || abs(tint ?? 0) > 1e-4 ||
+        abs(vibrance ?? 0) > 1e-4 || abs(saturation ?? 0) > 1e-4
+    }
+
+    public mutating func resetColorAdjust() {
+        lutPath = nil; lutStrength = nil; exposure = nil; contrast = nil
+        highlights = nil; shadows = nil; temp = nil; tint = nil
+        vibrance = nil; saturation = nil
+    }
 
     public static let `default` = BorderSpec(
         type: .brand,

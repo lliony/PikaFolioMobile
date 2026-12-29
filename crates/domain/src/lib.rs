@@ -328,6 +328,83 @@ choices!(
     BorderBc,
     BorderBr
 );
+fn default_lut_strength() -> f64 {
+    100.
+}
+model!(
+    pub struct ColorAdjust {
+        #[serde(default)]
+        pub lut_path: Option<String>,
+        #[serde(default = "default_lut_strength")]
+        pub lut_strength: f64,
+        #[serde(default)]
+        pub exposure: f64,
+        #[serde(default)]
+        pub contrast: f64,
+        #[serde(default)]
+        pub highlights: f64,
+        #[serde(default)]
+        pub shadows: f64,
+        #[serde(default)]
+        pub temp: f64,
+        #[serde(default)]
+        pub tint: f64,
+        #[serde(default)]
+        pub vibrance: f64,
+        #[serde(default)]
+        pub saturation: f64,
+    }
+);
+impl Default for ColorAdjust {
+    fn default() -> Self {
+        Self {
+            lut_path: None,
+            lut_strength: 100.,
+            exposure: 0.,
+            contrast: 0.,
+            highlights: 0.,
+            shadows: 0.,
+            temp: 0.,
+            tint: 0.,
+            vibrance: 0.,
+            saturation: 0.,
+        }
+    }
+}
+impl ColorAdjust {
+    pub fn is_identity(&self) -> bool {
+        let has_lut = self
+            .lut_path
+            .as_deref()
+            .is_some_and(|p| !p.trim().is_empty())
+            && self.lut_strength > 0.001;
+        !has_lut
+            && self.exposure.abs() < 1e-4
+            && self.contrast.abs() < 1e-4
+            && self.highlights.abs() < 1e-4
+            && self.shadows.abs() < 1e-4
+            && self.temp.abs() < 1e-4
+            && self.tint.abs() < 1e-4
+            && self.vibrance.abs() < 1e-4
+            && self.saturation.abs() < 1e-4
+    }
+    pub fn validate(&self) -> Result<()> {
+        let ok_range = |v: f64, lo: f64, hi: f64| v.is_finite() && (lo..=hi).contains(&v);
+        if !ok_range(self.lut_strength, 0., 100.)
+            || !ok_range(self.exposure, -2.5, 2.5)
+            || !ok_range(self.contrast, -100., 100.)
+            || !ok_range(self.highlights, -100., 100.)
+            || !ok_range(self.shadows, -100., 100.)
+            || !ok_range(self.temp, -100., 100.)
+            || !ok_range(self.tint, -100., 100.)
+            || !ok_range(self.vibrance, -100., 100.)
+            || !ok_range(self.saturation, -100., 100.)
+        {
+            return Err(PikaError::Invalid("调色参数超出范围"));
+        }
+        Ok(())
+    }
+}
 model!(
     #[derive(Default)]
     pub struct FrameStyle {
@@ -355,6 +432,8 @@ model!(
         pub watermark_style: Option<WatermarkStyle>,
         #[serde(default)]
         pub watermark_position: Option<WatermarkPosition>,
+        #[serde(default)]
+        pub color: ColorAdjust,
     }
 );
 model!(

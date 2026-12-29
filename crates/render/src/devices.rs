@@ -120,6 +120,7 @@ impl Placement {
             )
             .resize_exact(r.w, r.h, Triangle)
             .into_rgba8();
+        crate::lut::apply_color_adjust(&mut photo, &spec.style.color)?;
         let rad = self.radius * r.w.min(r.h) as f64;
         if rad > 0. {
             for (x, y, pixel) in photo.enumerate_pixels_mut() {

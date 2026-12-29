@@ -5,6 +5,7 @@ import PikaFolioCore
 
 private enum ExportControlTab: String, CaseIterable, Identifiable {
     case frame = "边框"
+    case color = "调色"
     case caption = "信息条"
     case watermark = "水印"
     case presets = "模板"
@@ -21,6 +22,10 @@ public struct ExportStudioView: View {
     @State private var borderGroup = "全部"
     @State private var adjustingMargin = false
     @State private var importingMark = false
+    @State private var luts: [LutItem] = []
+    @State private var importingLut = false
+    @State private var lutError: String?
+    @State private var colorParam = 0
     @Environment(DeviceLibrary.self) private var devices
     @State private var axis = 0
     @State private var dragStart: Layer?
@@ -511,12 +516,134 @@ public struct ExportStudioView: View {
         }
     }
 
+    private func loadLuts() {
+        if let dir = try? lutsDirectory(), let items = try? listLuts(dir: dir.path) {
+            luts = items
+        }
+    }
+
+    @ViewBuilder private func colorPanel(_ photo: PhotoAsset, _ spec: BorderSpec) -> some View {
+        let p = store.palette
+        let params = ["曝光", "对比度", "高光", "阴影", "色温", "色调", "自然饱和度", "饱和度"]
+        let values: [Double] = [
+            spec.exposure ?? 0, spec.contrast ?? 0, spec.highlights ?? 0, spec.shadows ?? 0,
+            spec.temp ?? 0, spec.tint ?? 0, spec.vibrance ?? 0, spec.saturation ?? 0
+        ]
+        let ranges: [ClosedRange<Double>] = [-2...2, -100...100, -100...100, -100...100, -100...100, -100...100, -100...100, -100...100]
+        let activeLut = luts.first { $0.path == spec.lutPath }
+
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    chip("原图", spec.lutPath == nil, p) {
+                        store.updateBorderSpec(for: photo.id) { $0.lutPath = nil }
+                    }
+                    ForEach(luts, id: \.id) { item in
+                        chip(item.name, spec.lutPath == item.path, p) {
+                            store.updateBorderSpec(for: photo.id) {
+                                $0.lutPath = item.path
+                                if $0.lutStrength == nil { $0.lutStrength = 100 }
+                            }
+                        }
+                    }
+                    chip("+ 导入 .cube", false, p) { importingLut = true }
+                    if let activeLut {
+                        chip("删除滤镜", false, p) {
+                            if let dir = try? lutsDirectory() {
+                                try? deleteLut(dir: dir.path, id: activeLut.id)
+                                loadLuts()
+                            }
+                            store.updateBorderSpec(for: photo.id) { $0.lutPath = nil }
+                        }
+                    }
+                    if spec.hasColorAdjust {
+                        chip("重置调色", false, p) {
+                            store.updateBorderSpec(for: photo.id) { $0.resetColorAdjust() }
+                        }
+                    }
+                }
+            }
+            if let lutError {
+                Text(lutError).font(.system(size: 11)).foregroundStyle(p.reject)
+            }
+            if spec.lutPath != nil {
+                HStack(spacing: 8) {
+                    Text("滤镜强度").font(.system(size: 11.5)).foregroundStyle(p.textSub)
+                    Slider(value: Binding(
+                        get: { spec.lutStrength ?? 100 },
+                        set: { v in store.updateBorderSpec(for: photo.id) { $0.lutStrength = v.rounded() } }
+                    ), in: 0...100).tint(p.accent)
+                    Text("\(Int((spec.lutStrength ?? 100).rounded()))%")
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(p.text)
+                }
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(params.enumerated()), id: \.offset) { idx, label in
+                        let v = values[idx]
+                        let tag = abs(v) > 0.01
+                            ? (idx == 0 ? "\(label) \(String(format: "%+.1f", v))" : "\(label) \(v > 0 ? "+" : "")\(Int(v.rounded()))")
+                            : label
+                        chip(tag, colorParam == idx, p) { colorParam = idx }
+                    }
+                }
+            }
+            let current = values[colorParam]
+            let formatted = colorParam == 0
+                ? String(format: "%+.2f EV", current)
+                : "\(current > 0 ? "+" : "")\(Int(current.rounded()))"
+            HStack(spacing: 8) {
+                Text(params[colorParam]).font(.system(size: 11.5)).foregroundStyle(p.textSub)
+                Slider(value: Binding(
+                    get: { values[colorParam] },
+                    set: { raw in
+                        let v = colorParam == 0 ? (raw * 20).rounded() / 20 : raw.rounded()
+                        store.updateBorderSpec(for: photo.id) {
+                            switch colorParam {
+                            case 0: $0.exposure = v
+                            case 1: $0.contrast = v
+                            case 2: $0.highlights = v
+                            case 3: $0.shadows = v
+                            case 4: $0.temp = v
+                            case 5: $0.tint = v
+                            case 6: $0.vibrance = v
+                            default: $0.saturation = v
+                            }
+                        }
+                    }
+                ), in: ranges[colorParam]).tint(p.accent)
+                Text(formatted).font(.system(size: 11, design: .monospaced)).foregroundStyle(p.text)
+            }
+        }
+        .task { loadLuts() }
+        .fileImporter(isPresented: $importingLut, allowedContentTypes: [.data, .item]) { result in
+            lutError = nil
+            guard case let .success(url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let dir = try lutsDirectory()
+                let name = url.deletingPathExtension().lastPathComponent
+                let imported = try importLut(dir: dir.path, sourcePath: url.path, displayName: name)
+                loadLuts()
+                store.updateBorderSpec(for: photo.id) {
+                    $0.lutPath = imported.path
+                    $0.lutStrength = 100
+                }
+            } catch {
+                lutError = error.localizedDescription
+            }
+        }
+    }
+
     private func field<T>(_ photo: PhotoAsset, _ path: WritableKeyPath<BorderSpec,T>) -> Binding<T> {
             Binding(get: { store.borderSpec(for: photo.id)[keyPath: path] },
                     set: { value in store.updateBorderSpec(for: photo.id) { $0[keyPath: path] = value } })
         }
     @ViewBuilder private func parameters(_ photo: PhotoAsset, _ spec: BorderSpec) -> some View {
-        if activeTab == .caption {
+        if activeTab == .color {
+            colorPanel(photo, spec)
+        } else if activeTab == .caption {
             Toggle("显示信息条", isOn: field(photo, \.showCaption))
             options(["经典","分栏","居中","极简"], spec.captionLayout ?? 0) { index in
                 store.updateBorderSpec(for: photo.id) { $0.captionLayout = index; $0.showCaption = true }

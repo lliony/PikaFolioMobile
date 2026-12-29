@@ -1,5 +1,7 @@
 import { views, resolveDevice } from '../../core/deviceRegistry'
 import { availableBodies } from '../../services/deviceBodies'
+import { listLuts, importLutFromFile, deleteLut, LutEntry } from '../../services/luts'
+import { defaultColor, ColorAdjust } from '../../core/lut'
 import { open, db, queue, inset, theme, Tap, Input, ds, prompt, toast } from '../../services/store'
 import { node, draw, output, previewSize } from '../../services/canvas'
 import {
@@ -42,6 +44,16 @@ let revision = 0,
   paused = false,
   jobs: Job[] = []
 const borderGroups = ['全部', '经典', '胶片', '创意', '设备'] as const
+const colorParams = [
+  { key: 'exposure', label: '曝光', min: -20, max: 20, ev: true },
+  { key: 'contrast', label: '对比度', min: -100, max: 100, ev: false },
+  { key: 'highlights', label: '高光', min: -100, max: 100, ev: false },
+  { key: 'shadows', label: '阴影', min: -100, max: 100, ev: false },
+  { key: 'temp', label: '色温', min: -100, max: 100, ev: false },
+  { key: 'tint', label: '色调', min: -100, max: 100, ev: false },
+  { key: 'vibrance', label: '自然饱和度', min: -100, max: 100, ev: false },
+  { key: 'saturation', label: '饱和度', min: -100, max: 100, ev: false },
+] as const
 const borderCatalog = [
   { key: 'brand', name: frames.brand, subtitle: '厂商徽标与参数', group: '经典' },
   { key: 'polaroid', name: frames.polaroid, subtitle: '经典厚底相纸', group: '经典' },
@@ -105,6 +117,12 @@ Page({
     bodyLabel: '',
     missing: '',
     moving: -1,
+    luts: [] as LutEntry[],
+    colorParams,
+    colorParam: 0,
+    color: { ...defaultColor } as ColorAdjust,
+    colorSliderVal: 0,
+    colorSliderLabel: '0',
   },
   onShow() {
     this.setData({
@@ -112,6 +130,7 @@ Page({
       theme: theme(),
       moving: -1,
       presets: db.state.presets.map((p) => p.name),
+      luts: listLuts(),
     })
     this.refresh()
   },
@@ -245,7 +264,85 @@ Page({
         toast('设备索引异常，请检查素材库')
       }
     }
-    this.setData({ t, override, frameName: frames[t.frame] }, () => this.preview())
+    const color: ColorAdjust = { ...defaultColor, ...(t.color || {}) }
+    const pMeta = colorParams[this.data.colorParam] || colorParams[0]
+    const rawVal = Number((color as unknown as Record<string, number>)[pMeta.key] || 0)
+    const colorSliderVal = pMeta.ev ? Math.round(rawVal * 10) : Math.round(rawVal)
+    const colorSliderLabel = pMeta.ev
+      ? `${rawVal >= 0 ? '+' : ''}${rawVal.toFixed(1)} EV`
+      : `${rawVal > 0 ? '+' : ''}${Math.round(rawVal)}`
+    this.setData(
+      { t, override, frameName: frames[t.frame], color, colorSliderVal, colorSliderLabel },
+      () => this.preview(),
+    )
+  },
+  pickLut(e: Tap) {
+    const id = String(ds(e).id || '')
+    const color: ColorAdjust = { ...defaultColor, ...(this.data.t.color || {}), lutId: id }
+    if (id && !color.lutStrength) color.lutStrength = 100
+    this.edit({ color })
+  },
+  importLut() {
+    wx.chooseMessageFile({
+      count: 1,
+      type: 'file',
+      extension: ['cube'],
+      success: (res) => {
+        const file = res.tempFiles?.[0]
+        if (!file) return
+        try {
+          const entry = importLutFromFile(file.path, file.name)
+          this.setData({ luts: listLuts() })
+          const color: ColorAdjust = {
+            ...defaultColor,
+            ...(this.data.t.color || {}),
+            lutId: entry.id,
+            lutStrength: 100,
+          }
+          this.edit({ color })
+          toast('已导入滤镜：' + entry.name)
+        } catch (err) {
+          toast((err as Error)?.message || '滤镜导入失败，请检查 .cube 文件')
+        }
+      },
+    })
+  },
+  removeLut() {
+    const id = this.data.color.lutId
+    if (!id) return
+    const next = deleteLut(id)
+    this.setData({ luts: next })
+    const color: ColorAdjust = { ...defaultColor, ...(this.data.t.color || {}), lutId: '' }
+    this.edit({ color })
+    toast('已删除滤镜')
+  },
+  resetColor() {
+    this.edit({ color: { ...defaultColor } })
+    toast('已重置调色')
+  },
+  pickColorParam(e: Tap) {
+    const idx = +ds(e).i || 0
+    const pMeta = colorParams[idx] || colorParams[0]
+    const rawVal = Number((this.data.color as unknown as Record<string, number>)[pMeta.key] || 0)
+    this.setData({
+      colorParam: idx,
+      colorSliderVal: pMeta.ev ? Math.round(rawVal * 10) : Math.round(rawVal),
+      colorSliderLabel: pMeta.ev
+        ? `${rawVal >= 0 ? '+' : ''}${rawVal.toFixed(1)} EV`
+        : `${rawVal > 0 ? '+' : ''}${Math.round(rawVal)}`,
+    })
+  },
+  colorSlide(e: Input) {
+    const k = e.currentTarget.dataset.k
+    const val = +e.detail.value
+    const cur: ColorAdjust = { ...defaultColor, ...(this.data.t.color || {}) }
+    if (k === 'lutStrength') {
+      cur.lutStrength = val
+    } else {
+      const pMeta = colorParams[this.data.colorParam] || colorParams[0]
+      ;(cur as unknown as Record<string, number>)[pMeta.key] = pMeta.ev ? val / 10 : val
+    }
+    this.edit({ color: cur })
   },
   selectBody(e: Input) {
     this.edit({ deviceView: this.data.bodyNames[+e.detail.value] })

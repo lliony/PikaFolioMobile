@@ -63,7 +63,7 @@
     <view class="controls">
       <view class="between tabs">
         <view class="indicator" style="transform:translateX({{tab * 100}}%)"></view>
-        <view wx:for="{{['边框','信息条','水印','模板']}}" wx:key="*this" class="{{index===tab?'under':''}}" data-k="tab" data-i="{{index}}" bindtap="pick">{{item}}</view>
+        <view wx:for="{{['边框','调色','信息条','水印','模板']}}" wx:key="*this" class="{{index===tab?'under':''}}" data-k="tab" data-i="{{index}}" bindtap="pick">{{item}}</view>
       </view>
       <block wx:if="{{tab===0}}">
         <view class="row featured">
@@ -105,6 +105,32 @@
         </view>
       </block>
       <view class="panel" wx:elif="{{tab===1}}">
+        <scroll-view scroll-x class="rail">
+          <view class="row">
+            <view class="pill {{!color.lutId?'selected':''}}" data-id="" bindtap="pickLut">原图</view>
+            <view wx:for="{{luts}}" wx:key="id" class="pill {{color.lutId===item.id?'selected':''}}" data-id="{{item.id}}" bindtap="pickLut">{{item.name}}</view>
+            <view class="pill" bindtap="importLut">+ 导入 .cube</view>
+            <view wx:if="{{color.lutId}}" class="pill" bindtap="removeLut">删除滤镜</view>
+            <view class="pill" bindtap="resetColor">重置调色</view>
+          </view>
+        </scroll-view>
+        <view wx:if="{{color.lutId}}" class="row section">
+          滤镜强度
+          <slider class="grow" min="0" max="100" value="{{color.lutStrength}}" data-k="lutStrength" bindchange="colorSlide" activeColor="{{theme==='dark'?'#DDBD8B':'#915108'}}" block-size="16"/>
+          <text class="mono">{{color.lutStrength}}%</text>
+        </view>
+        <scroll-view scroll-x class="rail">
+          <view class="row">
+            <view wx:for="{{colorParams}}" wx:key="key" class="pill {{colorParam===index?'selected':''}}" data-i="{{index}}" bindtap="pickColorParam">{{item.label}}</view>
+          </view>
+        </scroll-view>
+        <view class="row">
+          {{colorParams[colorParam].label}}
+          <slider class="grow" min="{{colorParams[colorParam].min}}" max="{{colorParams[colorParam].max}}" value="{{colorSliderVal}}" data-k="param" bindchange="colorSlide" activeColor="{{theme==='dark'?'#DDBD8B':'#915108'}}" block-size="16"/>
+          <text class="mono">{{colorSliderLabel}}</text>
+        </view>
+      </view>
+      <view class="panel" wx:elif="{{tab===2}}">
         <view class="row wrap">
           <view class="pill {{t.caption===index?'active':''}}" wx:for="{{captions}}" wx:key="*this" data-k="caption" data-v="{{index}}" bindtap="setting">{{item}}</view>
           <view class="pill {{t.caption===-1?'active':''}}" data-k="caption" data-v="{{-1}}" bindtap="setting">关闭</view>
@@ -113,7 +139,7 @@
         <input placeholder="主标题 · 默认读取机型" data-k="title" value="{{t.title}}" bindinput="field"/>
         <input class="section" placeholder="副标题 · 默认读取拍摄参数" data-k="detail" value="{{t.detail}}" bindinput="field"/>
       </view>
-      <view class="panel" wx:elif="{{tab===2}}">
+      <view class="panel" wx:elif="{{tab===3}}">
         <view class="row wrap">
           <view class="pill {{t.mark===index?'active':''}}" wx:for="{{marks}}" wx:key="*this" data-k="mark" data-v="{{index}}" bindtap="setting">{{item}}</view>
           <view class="pill" data-k="mark" data-v="{{-1}}" bindtap="setting">关闭文字</view>

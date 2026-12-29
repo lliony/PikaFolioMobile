@@ -229,6 +229,8 @@ mod tests {
 
 mod devices;
 pub use devices::*;
+mod luts;
+pub use luts::*;
 mod library;
 mod studio;
 pub use library::*;

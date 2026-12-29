@@ -1,4 +1,6 @@
 import { deviceSource } from './deviceBodies'
+import { loadLut } from './luts'
+import { applyColorAdjust, isColorIdentity } from '../core/lut'
 import { DeviceLayer, Bitmap, Scene, Pen, plan, render } from '../core/canvasRenderer'
 import { brandData } from '../core/brands'
 import { dhash } from '../core/burst'
@@ -50,6 +52,9 @@ async function bodyLayer(c: Canvas, s: Scene) {
 export async function draw(c: Canvas, s: Scene, limit: number, current = () => true) {
   const logo = brandData(s.style.brand || s.photos[0].meta.make || '')
   const images: Bitmap[] = []
+  const color = s.style.color
+  const grade = !!color && !isColorIdentity(color)
+  const lut = grade && color.lutId ? loadLut(color.lutId) : undefined
   // 拼图仅保留缩小后的位图，避免并发解码整组原片。单图保留原始裁切精度。
   const budget = Math.min(24000000, 2 * limit * limit) / s.photos.length
   for (const photo of s.photos) {
@@ -57,11 +62,19 @@ export async function draw(c: Canvas, s: Scene, limit: number, current = () => t
     const image = await load(c, photo.path)
     if (!current()) return
     const scale = Math.sqrt(budget / (image.width * image.height))
-    if (s.photos.length > 1 && scale < 1) {
-      const width = Math.max(1, Math.floor(image.width * scale))
-      const height = Math.max(1, Math.floor(image.height * scale))
+    if ((s.photos.length > 1 && scale < 1) || grade) {
+      const cap = grade ? Math.min(1, limit / Math.max(image.width, image.height, 1)) : 1
+      const factor = s.photos.length > 1 ? Math.min(scale, cap) : cap
+      const width = Math.max(1, Math.floor(image.width * factor))
+      const height = Math.max(1, Math.floor(image.height * factor))
       const tile = wx.createOffscreenCanvas({ type: '2d', width, height })
-      tile.getContext('2d').drawImage(image, 0, 0, width, height)
+      const ctx = tile.getContext('2d')
+      ctx.drawImage(image, 0, 0, width, height)
+      if (grade && color) {
+        const imgData = ctx.getImageData(0, 0, width, height)
+        applyColorAdjust(imgData.data, color, lut)
+        ctx.putImageData(imgData, 0, 0)
+      }
       images.push(tile)
     } else images.push(image)
   }

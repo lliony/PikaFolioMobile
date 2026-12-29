@@ -5,6 +5,7 @@ mod composition;
 mod devices;
 mod frames;
 mod layouts;
+pub mod lut;
 mod typography;
 use composition::decorate;
 pub use composition::{apply_edit, compute_collage_plan, render_collage};
@@ -154,6 +155,7 @@ pub fn render_border(
             .resize_exact(rect.w, rect.h, imageops::FilterType::Triangle)
             .into_rgba8()
     };
+    lut::apply_color_adjust(&mut photo, &spec.style.color)?;
     if spec.kind == BorderType::None {
         decorate(&mut photo, spec, &plan)?;
         return Ok((photo, plan));

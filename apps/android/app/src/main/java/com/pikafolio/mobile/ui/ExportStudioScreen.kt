@@ -116,6 +116,42 @@ fun ExportStudioScreen(
     }
     var tab by remember { mutableIntStateOf(0) }
     var stage by remember { mutableIntStateOf(0) }
+    var luts by remember { mutableStateOf(runCatching { listLuts(context.lutsDir()) }.getOrDefault(emptyList())) }
+    var lutError by remember { mutableStateOf<String?>(null) }
+    val lutPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            lutError = null
+            try {
+                val imported = withContext(Dispatchers.IO) {
+                    val temp = File.createTempFile("lut-", ".cube", context.cacheDir)
+                    try {
+                        var displayName: String? = null
+                        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) displayName = cursor.getString(0)?.removeSuffix(".cube")?.removeSuffix(".CUBE")
+                        }
+                        checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                            temp.outputStream().use { output ->
+                                val buffer = ByteArray(8192)
+                                var total = 0L
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    total += count
+                                    require(total <= 20L * 1024 * 1024) { "滤镜文件超过 20 MiB" }
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                        }
+                        importLut(context.lutsDir(), temp.path, displayName)
+                    } finally { temp.delete() }
+                }
+                luts = withContext(Dispatchers.IO) { listLuts(context.lutsDir()) }
+                change(mat.copy(lutPath = imported.path, lutStrength = 100f))
+                state.notice = "已导入滤镜：${imported.name}"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { lutError = e.message ?: "请选择有效的 3D .cube 滤镜文件" }
+        }
+    }
 
     var all by remember { mutableStateOf(false) }
     var output by remember { mutableStateOf(false) }
@@ -223,18 +259,18 @@ fun ExportStudioScreen(
                 }
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val cell = maxWidth/4
+                val cell = maxWidth/5
                 val x by animateDpAsState(cell * tab, if (ReduceMotion.current) snap() else spring(.74f), label = "工具栏")
                 Row {
-                    listOf("边框","信息条","水印","模板").forEachIndexed { i, name ->
+                    listOf("边框","调色","信息条","水印","模板").forEachIndexed { i, name ->
                         Box(Modifier.width(cell).height(38.dp).clickable { tab=i },contentAlignment = Alignment.Center) {
-                            Text(name,color = if (i==tab) c.accent else c.secondary,fontSize = 14.sp)
+                            Text(name,color = if (i==tab) c.accent else c.secondary,fontSize = 13.5.sp)
                         }
                     }
                 }
                 Box(Modifier.align(Alignment.BottomStart).offset(x=x+cell/2-14.dp).size(28.dp,2.dp).background(c.accent,Pill))
             }
-            val toolHeight = if (tab == 0 && mat.kind in listOf(FrameKind.JOURNEY,FrameKind.CAMERA_FLIP) || tab == 2) 250.dp else 184.dp
+            val toolHeight = if (tab == 0 && mat.kind in listOf(FrameKind.JOURNEY,FrameKind.CAMERA_FLIP) || tab == 1 || tab == 3) 250.dp else 184.dp
             val scroll = key(tab) { rememberScrollState() }
             Column(Modifier.heightIn(max = toolHeight).verticalScroll(scroll)) {
                 when (tab) {
@@ -251,7 +287,21 @@ fun ExportStudioScreen(
                         if (mat.kind == FrameKind.CAMERA_FLIP) DeviceControls(state,mat,photo.camera,::change)
                         else FrameControls(mat, ::change)
                     }
-                    1 -> {
+                    1 -> ColorControls(
+                        mat = mat,
+                        luts = luts,
+                        error = lutError,
+                        onChange = ::change,
+                        onImport = { lutPicker.launch(arrayOf("*/*")) },
+                        onDelete = { item ->
+                            scope.launch {
+                                withContext(Dispatchers.IO) { deleteLut(context.lutsDir(), item.id) }
+                                luts = withContext(Dispatchers.IO) { listLuts(context.lutsDir()) }
+                                if (mat.lutPath == item.path) change(mat.copy(lutPath = null))
+                            }
+                        }
+                    )
+                    2 -> {
                         Rail { Capsule("信息条", selected = mat.caption) { change(mat.copy(caption = !mat.caption)) } }
                         Rail {
                             listOf("经典","分栏","居中","极简").forEachIndexed { i, label ->
@@ -265,7 +315,7 @@ fun ExportStudioScreen(
                         OutlinedTextField(mat.subtitle,{ change(mat.copy(subtitle = it.take(80))) },
                             label = { Text("拍摄参数 / 地点日期") },enabled = mat.caption,singleLine = true)
                     }
-                    2 -> {
+                    3 -> {
                         var position by remember { mutableStateOf(false) }
                         if (position) StudioSheet({ position = false }) {
                             Rail {
@@ -353,6 +403,84 @@ fun ExportStudioScreen(
     if (output) {
         if (collage && countIssue(kind,queue.size) != null) StudioSheet({ output = false }) { Text(countIssue(kind,queue.size).orEmpty()) }
         else OutputSheet(draft,queue,layers,kind.takeIf { collage }, { overrides[it.uri] ?: global.value }, { output = false; tab = 2 }) { output = false }
+    }
+}
+
+@Composable
+private fun ColorControls(
+    mat: Mat,
+    luts: List<LutItem>,
+    error: String?,
+    onChange: (Mat) -> Unit,
+    onImport: () -> Unit,
+    onDelete: (LutItem) -> Unit
+) {
+    val c = Pika.current
+    var param by remember { mutableIntStateOf(0) }
+    val activeLut = luts.firstOrNull { it.path == mat.lutPath }
+    val params = listOf("曝光", "对比度", "高光", "阴影", "色温", "色调", "自然饱和度", "饱和度")
+    val values = listOf(mat.exposure, mat.contrast, mat.highlights, mat.shadows, mat.temp, mat.tint, mat.vibrance, mat.saturation)
+    val ranges = listOf(-2f..2f, -100f..100f, -100f..100f, -100f..100f, -100f..100f, -100f..100f, -100f..100f, -100f..100f)
+
+    Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Rail {
+            Capsule("原图", selected = mat.lutPath == null) { onChange(mat.copy(lutPath = null)) }
+            luts.forEach { item ->
+                Capsule(item.name, selected = mat.lutPath == item.path) {
+                    onChange(mat.copy(lutPath = item.path))
+                }
+            }
+            Capsule("+ 导入 .cube", onClick = onImport)
+            if (activeLut != null) {
+                Capsule("删除滤镜") { onDelete(activeLut) }
+            }
+            if (mat.hasColor) {
+                Capsule("重置调色") { onChange(mat.resetColor()) }
+            }
+        }
+        error?.let { Text(it, color = c.reject, fontSize = 12.sp) }
+        if (mat.lutPath != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("滤镜强度", color = c.secondary, fontSize = 12.sp)
+                Slider(mat.lutStrength, { onChange(mat.copy(lutStrength = it.roundToInt().toFloat())) }, Modifier.weight(1f), valueRange = 0f..100f)
+                Text("${mat.lutStrength.roundToInt()}%", color = c.text, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        Rail {
+            params.forEachIndexed { idx, label ->
+                val v = values[idx]
+                val tag = if (kotlin.math.abs(v) > 0.01f) {
+                    if (idx == 0) "$label ${"%+.1f".format(v)}" else "$label ${if (v > 0) "+" else ""}${v.roundToInt()}"
+                } else label
+                Capsule(tag, selected = param == idx) { param = idx }
+            }
+        }
+        val current = values[param]
+        val formatted = if (param == 0) "%+.2f EV".format(current) else "${if (current > 0) "+" else ""}${current.roundToInt()}"
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(params[param], color = c.secondary, fontSize = 12.sp)
+            Slider(
+                value = current,
+                onValueChange = { raw ->
+                    val v = if (param == 0) (raw * 20f).roundToInt() / 20f else raw.roundToInt().toFloat()
+                    onChange(
+                        when (param) {
+                            0 -> mat.copy(exposure = v)
+                            1 -> mat.copy(contrast = v)
+                            2 -> mat.copy(highlights = v)
+                            3 -> mat.copy(shadows = v)
+                            4 -> mat.copy(temp = v)
+                            5 -> mat.copy(tint = v)
+                            6 -> mat.copy(vibrance = v)
+                            else -> mat.copy(saturation = v)
+                        }
+                    )
+                },
+                modifier = Modifier.weight(1f),
+                valueRange = ranges[param]
+            )
+            Text(formatted, color = c.text, style = MaterialTheme.typography.labelMedium)
+        }
     }
 }
 

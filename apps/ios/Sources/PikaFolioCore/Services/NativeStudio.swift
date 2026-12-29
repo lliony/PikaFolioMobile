@@ -97,7 +97,17 @@ extension PhotoAsset {
                                           watermarkStyle: spec.showWatermark ? marks[min(4, max(0, spec.watermarkStyle ?? 0))] : nil,
                                           watermarkPosition: positions[min(positions.count - 1, max(0, spec.watermarkSlot ?? 8))],
                                           device: spec.bodyFile == nil ? spec.deviceSelection : nil,
-                                          cameraModel: exif.camera),
+                                          cameraModel: exif.camera,
+                                          lutPath: spec.lutPath,
+                                          lutStrength: spec.lutStrength ?? 100,
+                                          exposure: spec.exposure ?? 0,
+                                          contrast: spec.contrast ?? 0,
+                                          highlights: spec.highlights ?? 0,
+                                          shadows: spec.shadows ?? 0,
+                                          temp: spec.temp ?? 0,
+                                          tint: spec.tint ?? 0,
+                                          vibrance: spec.vibrance ?? 0,
+                                          saturation: spec.saturation ?? 0),
                         filename: filename)
     }
 }
@@ -106,6 +116,12 @@ public func openDeviceStore() throws -> DeviceStoreHandle {
     let dir = URL.applicationSupportDirectory
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return try DeviceStoreHandle(path: dir.appending(path: "devices.sqlite").path)
+}
+
+public func lutsDirectory() throws -> URL {
+    let dir = URL.applicationSupportDirectory.appending(path: "PikaLuts")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
 }
 
 extension BorderSpec {

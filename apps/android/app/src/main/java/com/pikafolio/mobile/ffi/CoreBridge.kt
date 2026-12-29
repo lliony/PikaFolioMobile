@@ -33,14 +33,24 @@ data class Mat(val kind: FrameKind = FrameKind.BRAND, val width: Float = 6f, val
     val panX: Double = 0.0, val panY: Double = 0.0, val bodyPng: String? = null,
     val captionLayout: CaptionLayout = CaptionLayout.CLASSIC, val watermarkStyle: WatermarkStyle = WatermarkStyle.TEXT,
     val watermarkSlot: Int = 8, val cameraId: String? = null, val finish: String? = null,
-    val viewMode: String = "base") {
+    val viewMode: String = "base",
+    val lutPath: String? = null, val lutStrength: Float = 100f,
+    val exposure: Float = 0f, val contrast: Float = 0f,
+    val highlights: Float = 0f, val shadows: Float = 0f,
+    val temp: Float = 0f, val tint: Float = 0f,
+    val vibrance: Float = 0f, val saturation: Float = 0f) {
     val selection get() = DeviceSelection(cameraId ?: if (phone) "pikafolio-phone" else "auto",finish,viewMode)
     val position get() = WatermarkPosition.entries[if (outside) 9 + watermarkSlot.coerceIn(0,5) else watermarkSlot.coerceIn(0,8)]
     val film get() = kind == FrameKind.FILM
+    val hasColor get() = lutPath != null || exposure != 0f || contrast != 0f || highlights != 0f ||
+        shadows != 0f || temp != 0f || tint != 0f || vibrance != 0f || saturation != 0f
+    fun resetColor() = copy(lutPath = null, lutStrength = 100f, exposure = 0f, contrast = 0f,
+        highlights = 0f, shadows = 0f, temp = 0f, tint = 0f, vibrance = 0f, saturation = 0f)
     fun spec() = FrameSpec(kind, width.toDouble(), if (film) 0x191919ffu else 0xffffffffu, 2.2, caption)
 }
 
 fun Context.deviceStore() = DeviceStoreHandle(filesDir.resolve("devices.sqlite").path)
+fun Context.lutsDir(): String = filesDir.resolve("luts").apply { mkdirs() }.path
 
 object CoreBridge {
     val linked by lazy {
@@ -120,7 +130,10 @@ object CoreBridge {
             FrameStyle(mat.brand ?: brand, chineseFontPath, mat.png, false, photo.day.toString(),
                 mat.recipe.title, mat.recipe.parameters, mat.film120, mat.phone, legacyBody, mat.mask, mat.zoom, mat.panX, mat.panY,
                 mat.captionLayout, mat.watermarkStyle.takeIf { mat.watermark.isNotBlank() }, mat.position,
-                mat.selection.takeIf { mat.bodyPng == null },photo.camera), photo.name)
+                mat.selection.takeIf { mat.bodyPng == null }, photo.camera,
+                mat.lutPath, mat.lutStrength.toDouble(), mat.exposure.toDouble(), mat.contrast.toDouble(),
+                mat.highlights.toDouble(), mat.shadows.toDouble(), mat.temp.toDouble(), mat.tint.toDouble(),
+                mat.vibrance.toDouble(), mat.saturation.toDouble()), photo.name)
     }
 
     suspend fun send(context: Context, session: QuickClient, db: CatalogHandle, photo: Photo, mat: Mat,

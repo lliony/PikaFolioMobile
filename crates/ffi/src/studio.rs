@@ -376,6 +376,26 @@ pub struct FrameStyle {
     pub device: Option<DeviceSelection>,
     #[uniffi(default=None)]
     pub camera_model: Option<String>,
+    #[uniffi(default=None)]
+    pub lut_path: Option<String>,
+    #[uniffi(default = 100.0)]
+    pub lut_strength: f64,
+    #[uniffi(default = 0.0)]
+    pub exposure: f64,
+    #[uniffi(default = 0.0)]
+    pub contrast: f64,
+    #[uniffi(default = 0.0)]
+    pub highlights: f64,
+    #[uniffi(default = 0.0)]
+    pub shadows: f64,
+    #[uniffi(default = 0.0)]
+    pub temp: f64,
+    #[uniffi(default = 0.0)]
+    pub tint: f64,
+    #[uniffi(default = 0.0)]
+    pub vibrance: f64,
+    #[uniffi(default = 0.0)]
+    pub saturation: f64,
 }
 impl From<FrameStyle> for d::FrameStyle {
     fn from(v: FrameStyle) -> Self {
@@ -399,6 +419,18 @@ impl From<FrameStyle> for d::FrameStyle {
             caption_layout: v.caption_layout.map(Into::into),
             watermark_style: v.watermark_style.map(Into::into),
             watermark_position: v.watermark_position.map(Into::into),
+            color: d::ColorAdjust {
+                lut_path: v.lut_path,
+                lut_strength: v.lut_strength,
+                exposure: v.exposure,
+                contrast: v.contrast,
+                highlights: v.highlights,
+                shadows: v.shadows,
+                temp: v.temp,
+                tint: v.tint,
+                vibrance: v.vibrance,
+                saturation: v.saturation,
+            },
         }
     }
 }

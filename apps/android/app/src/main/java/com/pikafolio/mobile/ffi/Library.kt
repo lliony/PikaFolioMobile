@@ -74,6 +74,16 @@ fun Mat.encode() = org.json.JSONObject().apply {
     put("watermarkStyle",watermarkStyle.name)
     put("watermarkSlot",watermarkSlot)
     put("recipe",recipe.name)
+    put("lutPath",lutPath)
+    put("lutStrength",lutStrength.toDouble())
+    put("exposure",exposure.toDouble())
+    put("contrast",contrast.toDouble())
+    put("highlights",highlights.toDouble())
+    put("shadows",shadows.toDouble())
+    put("temp",temp.toDouble())
+    put("tint",tint.toDouble())
+    put("vibrance",vibrance.toDouble())
+    put("saturation",saturation.toDouble())
 }
 
 fun CatalogHandle.loadFrames(draft: String?): Pair<Mat,Map<String,Mat>> {
@@ -94,4 +104,14 @@ fun readFrame(obj: org.json.JSONObject) = Mat(FrameKind.valueOf(obj.getString("k
         captionLayout = CaptionLayout.valueOf(obj.optString("captionLayout","CLASSIC")),
         watermarkStyle = WatermarkStyle.valueOf(obj.optString("watermarkStyle","TEXT")),
         watermarkSlot = obj.optInt("watermarkSlot",8),
-        recipe = FilmRecipe.valueOf(obj.optString("recipe","CHROME")), subtitle = obj.optString("subtitle"))
+        recipe = FilmRecipe.valueOf(obj.optString("recipe","CHROME")), subtitle = obj.optString("subtitle"),
+        lutPath = obj.optString("lutPath").ifBlank { null },
+        lutStrength = obj.optDouble("lutStrength", 100.0).toFloat(),
+        exposure = obj.optDouble("exposure", 0.0).toFloat(),
+        contrast = obj.optDouble("contrast", 0.0).toFloat(),
+        highlights = obj.optDouble("highlights", 0.0).toFloat(),
+        shadows = obj.optDouble("shadows", 0.0).toFloat(),
+        temp = obj.optDouble("temp", 0.0).toFloat(),
+        tint = obj.optDouble("tint", 0.0).toFloat(),
+        vibrance = obj.optDouble("vibrance", 0.0).toFloat(),
+        saturation = obj.optDouble("saturation", 0.0).toFloat())

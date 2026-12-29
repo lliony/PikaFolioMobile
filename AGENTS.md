@@ -26,7 +26,7 @@ PikaFolio Mobile 是面向摄影师的跨端图库选片、暗房查焦与装裱
 - 提交信息遵循 Conventional Commits（`feat` / `fix` / `docs` / `style` / `refactor` / `test` / `chore` / `ci`）。
 
 ## 5. 禁区
-- **产品范围红线**：严禁在移动端或小程序端引入修图、调色、蒙版消除、人像精修或 AI 助手功能。
+- **产品范围红线**：移动端与小程序端允许**轻量调色**（`.cube` 3D LUT 滤镜导入与强度调节，以及曝光、对比度、高光、阴影、色温、色调、自然饱和度、饱和度 8 项基础光影/色彩参数）；严禁引入蒙版消除、局部笔刷、曲线/HSL/色轮专业调色、人像精修或 AI 助手功能。
 - **生成物与构建产物**：禁止手改 `target/bindings/` 下的 UniFFI 生成代码，修改 FFI 后必须运行 `tools/bindings/generate_bindings.sh` 重新生成。
 - **本机配置与参考仓**：禁止提交或覆盖用户本机微信开发者工具修改的 `apps/miniprogram/project.config.json`（含个人测试号 AppID）；禁止修改只读桌面参考仓 `../PikaFolio`。
 - **已发布迁移**：`crates/catalog` 的 SQLite 历史迁移（v1 → v2 → v3）只可向后追加新版本，禁止破坏性改写旧迁移步骤。
