@@ -380,16 +380,19 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
         val hideIsland = focus != null || (tab == 0 && state.multiSelect)
         val hidden = if (focus == null) Modifier else Modifier.clearAndSetSemantics {}.alpha(0f)
         Box(hidden.fillMaxSize().padding(bottom = if (hideIsland) 0.dp else 74.dp)) {
-            if (tab == 2) SettingsScreen(state,dark,toggleTheme)
-            else if (tab == 1) ExportStudioScreen(state,queue, global, overrides, update) { tab = 0 }
-            else GalleryScreen(state, photos, device, message, {
-                viewing = null
-                device = !device
-                source = emptyList()
-                if (device && repo.access() == Access.Denied) launcher.launch(repo.permissions)
-            }, { launcher.launch(repo.permissions) }, {
-                multiPicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            }, update) { viewing = it.uri }
+            when (tab) {
+                3 -> SettingsScreen(state, dark, toggleTheme)
+                2 -> ExportStudioScreen(state, queue, global, overrides, update, colorOnly = false) { tab = 0 }
+                1 -> ExportStudioScreen(state, queue, global, overrides, update, colorOnly = true) { tab = 0 }
+                else -> GalleryScreen(state, photos, device, message, {
+                    viewing = null
+                    device = !device
+                    source = emptyList()
+                    if (device && repo.access() == Access.Denied) launcher.launch(repo.permissions)
+                }, { launcher.launch(repo.permissions) }, {
+                    multiPicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }, update) { viewing = it.uri }
+            }
         }
         if (state.notice.isNotEmpty()) {
             Box(Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
@@ -404,23 +407,23 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
                 DeviceLibraryScreen(state,focus)
             }
         } else if (!hideIsland) BoxWithConstraints(Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp, vertical = 9.dp)
-            .widthIn(max = 410.dp).shadow(10.dp, Pill).background(c.surface).padding(5.dp)) {
-            val cell = maxWidth / 3
-            val compact = cell < 106.dp
+            .widthIn(max = 420.dp).shadow(10.dp, Pill).background(c.surface).padding(5.dp)) {
+            val cell = maxWidth / 4
+            val compact = cell < 94.dp
             val x by animateDpAsState(cell * tab, if (ReduceMotion.current) snap() else spring(.74f), label = "导航")
             Box(Modifier.offset(x = x).size(cell, 46.dp).background(c.accent.copy(.12f), Pill))
             Row {
-                val icons = listOf(Icons.Outlined.PhotoLibrary,Icons.Outlined.IosShare,Icons.Outlined.Settings)
-                listOf("图库", "导出", "设置").forEachIndexed { index, label ->
+                val icons = listOf(Icons.Outlined.PhotoLibrary, Icons.Outlined.Tune, Icons.Outlined.IosShare, Icons.Outlined.Settings)
+                listOf("图库", "调色", "导出", "设置").forEachIndexed { index, label ->
                     val tint = if (tab == index) c.accent else c.secondary
                     Row(Modifier.size(cell, 46.dp).clip(Pill)
                         .selectable(tab == index,role = Role.Tab) { tab = index },
-                        Arrangement.spacedBy(if (compact) 3.dp else 5.dp, Alignment.CenterHorizontally),
+                        Arrangement.spacedBy(if (compact) 2.dp else 4.dp, Alignment.CenterHorizontally),
                         Alignment.CenterVertically) {
-                        if (!compact || androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.2f)
-                            Icon(icons[index],null,Modifier.size(if (compact) 16.dp else 19.dp),tint)
-                        Text(label,color = tint,fontSize = if (compact) 13.sp else 14.sp,maxLines = 1)
-                        if (index == 1) Box(Modifier.background(c.accent,Pill).defaultMinSize(20.dp,20.dp)
+                        if (!compact || androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.15f)
+                            Icon(icons[index],null,Modifier.size(if (compact) 15.dp else 18.dp),tint)
+                        Text(label,color = tint,fontSize = if (compact) 12.sp else 13.sp,maxLines = 1)
+                        if (index == 2 && queue.isNotEmpty()) Box(Modifier.background(c.accent,Pill).defaultMinSize(18.dp,18.dp)
                             .padding(horizontal = 3.dp).clearAndSetSemantics { contentDescription = "队列 ${queue.size} 张" },
                             contentAlignment = Alignment.Center) {
                             Text(if (queue.size > 99) "99+" else queue.size.toString(),color = c.onAccent,

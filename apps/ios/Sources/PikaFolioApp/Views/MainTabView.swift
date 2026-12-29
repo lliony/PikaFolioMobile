@@ -3,6 +3,7 @@ import PikaFolioCore
 
 public enum MainTab: Hashable {
     case gallery
+    case color
     case export
     case settings
 }
@@ -30,10 +31,14 @@ public struct MainTabView: View {
                     }
                 case .settings:
                     SettingsView(store: store)
+                case .color:
+                    if store.queuedAssets.isEmpty {
+                        Button("队列为空 · 前往图库选片") { selectedTab = .gallery }.tint(p.accent)
+                    } else { ExportStudioView(store: store, colorOnly: true, onGoGallery: { selectedTab = .gallery }) }
                 case .export:
                     if store.queuedAssets.isEmpty {
                         Button("队列为空 · 前往图库选片") { selectedTab = .gallery }.tint(p.accent)
-                    } else { ExportStudioView(store: store, onGoGallery: { selectedTab = .gallery }) }
+                    } else { ExportStudioView(store: store, colorOnly: false, onGoGallery: { selectedTab = .gallery }) }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -44,6 +49,7 @@ public struct MainTabView: View {
             } else if presentedViewerId == nil && !(selectedTab == .gallery && store.isMultiSelect) {
                 HStack(spacing: 2) {
                     tabButton(.gallery, title: "图库", icon: "photo.on.rectangle.angled", badge: nil, palette: p)
+                    tabButton(.color, title: "调色", icon: "slider.horizontal.3", badge: nil, palette: p)
                     tabButton(.export, title: "导出", icon: "rectangle.inset.filled", badge: store.queuedAssets.count, palette: p)
                     tabButton(.settings, title: "设置", icon: "gearshape", badge: nil, palette: p)
                 }

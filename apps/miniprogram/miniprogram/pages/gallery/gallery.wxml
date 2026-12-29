@@ -33,11 +33,12 @@
       <text class="grow note mono">{{group.month}}</text>
       <text class="note">{{group.items.length}} 帧</text>
     </view>
-    <view class="grid">
+    <view class="grid" bindtouchmove="dragSelectMove" bindtouchend="dragSelectEnd" bindtouchcancel="dragSelectEnd">
       <view wx:for="{{group.items}}" wx:key="id" class="tile {{index===0?'hero':''}} {{item.selected?'picked':''}}" data-id="{{item.id}}" bindtap="tap" bindlongpress="longpress">
         <image class="cover" mode="aspectFill" src="{{item.path}}"/>
-        <view wx:if="{{item.queue}}" class="badge primary" aria-label="已入队"><image src="/icons/check.svg" class="icon"/></view>
-        <view class="kind">{{item.demo?'示例 · ':''}}{{item.stack>1?'连拍 '+item.stack:item.format}}</view>
+        <view wx:if="{{!multi && item.queue}}" class="badge primary" aria-label="已入队"><image src="/icons/check.svg" class="icon"/></view>
+        <view wx:if="{{multi}}" class="badge {{item.selected?'primary':''}}" style="left:auto;right:12rpx" aria-label="{{item.selected?'已选中':'未选中'}}"><image wx:if="{{item.selected}}" src="/icons/check.svg" class="icon"/></view>
+        <view wx:if="{{!multi}}" class="kind">{{item.demo?'示例 · ':''}}{{item.stack>1?'连拍 '+item.stack:item.format}}</view>
         <view class="meta row" wx:if="{{item.stars||item.flag||item.selected}}">
           <view class="rating row grow" aria-label="{{item.stars}} 星">
             <image wx:for="{{item.stars}}" wx:for-item="star" wx:key="*this" src="/icons/star-filled.svg"/>

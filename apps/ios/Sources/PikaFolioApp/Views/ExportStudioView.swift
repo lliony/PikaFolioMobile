@@ -5,7 +5,6 @@ import PikaFolioCore
 
 private enum ExportControlTab: String, CaseIterable, Identifiable {
     case frame = "边框"
-    case color = "调色"
     case caption = "信息条"
     case watermark = "水印"
     case presets = "模板"
@@ -33,13 +32,16 @@ public struct ExportStudioView: View {
     @State private var showPosition = false
     @State private var reset = false
     @State private var showExportSheet = false
+    let colorOnly: Bool
     let onGoGallery: () -> Void
-    public init(store: PikaStore, onGoGallery: @escaping () -> Void = {}) {
+    public init(store: PikaStore, colorOnly: Bool = false, onGoGallery: @escaping () -> Void = {}) {
         self.store = store
+        self.colorOnly = colorOnly
         self.onGoGallery = onGoGallery
     }
 
-    private var queue: [PhotoAsset] { store.isCollageMode ? store.collageAssets : store.queuedAssets }
+    private var effectiveCollage: Bool { !colorOnly && store.isCollageMode }
+    private var queue: [PhotoAsset] { effectiveCollage ? store.collageAssets : store.queuedAssets }
 
     private var activePhoto: PhotoAsset {
         let list = queue.isEmpty ? store.assets : queue
@@ -52,17 +54,50 @@ public struct ExportStudioView: View {
         let spec = store.borderSpec(for: photo.id)
 
         VStack(spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                exportBar(p, compact: false)
-                exportBar(p, compact: true)
+            if colorOnly {
+                HStack {
+                    Text("调色工作台")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(p.text)
+                    Spacer()
+                    HStack(spacing: 6) {
+                        ForEach(0..<3, id: \.self) { idx in
+                            Circle()
+                                .fill(idx == 0 ? p.stage : (idx == 1 ? .white : Color(hex: 0x161719)))
+                                .frame(width: 16, height: 16)
+                                .overlay(Circle().strokeBorder(stageTone == idx ? p.accent : p.hairline, lineWidth: stageTone == idx ? 2 : 1))
+                                .onTapGesture { stageTone = idx }
+                        }
+                    }
+                    Spacer()
+                    Button {
+                        if spec.hasColorAdjust {
+                            store.updateBorderSpec(for: photo.id) { $0.resetColorAdjust() }
+                        }
+                    } label: {
+                        PikaCeramicPill(palette: p, isActive: spec.hasColorAdjust) {
+                            Text(spec.hasColorAdjust ? "重置调色" : "原图")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(spec.hasColorAdjust ? p.accent : p.textSub)
+                        }
+                    }
+                    .buttonStyle(PikaScaleButtonStyle())
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    exportBar(p, compact: false)
+                    exportBar(p, compact: true)
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
 
             // Full-Bleed Wide Matting Preview Stage
             ZStack {
                 stageBackground(p)
-                if store.isCollageMode && queue.count < 2 {
+                if effectiveCollage && queue.count < 2 {
                     VStack(spacing: 10) {
                         Text("拼图至少需要 2 张照片")
                             .font(.system(size: 13, weight: .medium))
@@ -77,7 +112,7 @@ public struct ExportStudioView: View {
                         .buttonStyle(PikaScaleButtonStyle())
                     }
                 } else {
-                NativePreview(job: store.isCollageMode ? store.work()[0] : StudioTask(assets: [photo], border: spec, layout: nil))
+                NativePreview(job: effectiveCollage ? store.work()[0] : StudioTask(assets: [photo], border: spec, layout: nil))
                     .id(devices.revision)
                     .overlay {
                         if store.isCollageMode && store.layout == .freeform {
@@ -202,7 +237,7 @@ public struct ExportStudioView: View {
             }
 
             // 4-Tab Tool Bar
-            if !store.isCollageMode {
+            if !effectiveCollage && !colorOnly {
             HStack(spacing: 0) {
                 ForEach(ExportControlTab.allCases) { tab in
                     let active = activeTab == tab
@@ -228,7 +263,14 @@ public struct ExportStudioView: View {
 
             // Tool Content
             VStack(spacing: 8) {
-                if store.isCollageMode {
+                if colorOnly {
+                    ScrollView {
+                        colorPanel(photo, spec)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                    }
+                    .frame(maxHeight: 240)
+                } else if effectiveCollage {
                     ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
@@ -660,9 +702,7 @@ public struct ExportStudioView: View {
                     set: { value in store.updateBorderSpec(for: photo.id) { $0[keyPath: path] = value } })
         }
     @ViewBuilder private func parameters(_ photo: PhotoAsset, _ spec: BorderSpec) -> some View {
-        if activeTab == .color {
-            colorPanel(photo, spec)
-        } else if activeTab == .caption {
+        if activeTab == .caption {
             Toggle("显示信息条", isOn: field(photo, \.showCaption))
             options(["经典","分栏","居中","极简"], spec.captionLayout ?? 0) { index in
                 store.updateBorderSpec(for: photo.id) { $0.captionLayout = index; $0.showCaption = true }

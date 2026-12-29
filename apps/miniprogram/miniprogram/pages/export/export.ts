@@ -138,10 +138,18 @@ Page({
     color: { ...defaultColor } as ColorAdjust,
     colorSliderVal: 0,
     colorSliderLabel: '0',
+    studio: 'export' as 'export' | 'color',
+  },
+  onLoad(options?: Record<string, string | undefined>) {
+    if (options?.studio === 'color') {
+      this.setData({ studio: 'color', mode: 0 })
+    }
   },
   onShow() {
+    const restored = db.studio(queue())
     this.setData({
-      ...db.studio(queue()),
+      ...restored,
+      ...(this.data.studio === 'color' ? { mode: 0 } : {}),
       theme: theme(),
       moving: -1,
       presets: db.state.presets.map((p) => p.name),

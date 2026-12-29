@@ -5,10 +5,14 @@
     <image class="icon" src="/icons/gallery.svg"/>
     图库
   </view>
+  <view class="tab row" aria-label="调色" data-page="color" bindtap="go" aria-role="button">
+    <image class="icon" src="/icons/tune.svg"/>
+    调色
+  </view>
   <view class="tab row" aria-label="导出，队列 {{count}} 张" data-page="export" bindtap="go" aria-role="button">
     <image class="icon" src="/icons/export.svg"/>
     导出
-    <text class="count">{{count>99?'99+':count}}</text>
+    <text wx:if="{{count>0}}" class="count">{{count>99?'99+':count}}</text>
   </view>
   <view class="tab row" aria-label="设置" data-page="settings" bindtap="go" aria-role="button">
     <image class="icon" src="/icons/settings.svg"/>

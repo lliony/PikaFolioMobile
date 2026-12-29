@@ -42,7 +42,7 @@ private val names = listOf("无边框","纯色","品牌","拍立得","胶片","�
 fun ExportStudioScreen(
     state: StudioState,
     originals: List<Photo>, global: MutableState<Mat>, overrides: MutableMap<String,Mat>,
-    update: (Photo) -> Unit, gallery: () -> Unit
+    update: (Photo) -> Unit, colorOnly: Boolean = false, gallery: () -> Unit
 ) {
     val c = Pika.current
     var resetting by remember { mutableStateOf(false) }
@@ -52,7 +52,8 @@ fun ExportStudioScreen(
         dismissButton = { TextButton({ resetting = false }) { Text("取消") } })
     var selected by remember { mutableStateOf("") }
     val draft = state.draft
-    var collage by draft.collage
+    var collageDraft by draft.collage
+    val collage = !colorOnly && collageDraft
     var kind by draft.kind
     val ids = originals.map { it.uri }
     val order = draft.order.value.filter { it in ids } + ids.filterNot { it in draft.order.value }
@@ -171,18 +172,28 @@ fun ExportStudioScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                Row(Modifier.background(c.subtle,Pill).padding(2.dp)) {
-                    Capsule("单图装裱", selected = !collage) { collage = false }
-                    Capsule("拼图", selected = collage) { collage = true }
+                if (colorOnly) {
+                    Text("调色工作台", style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.padding(horizontal = 4.dp))
+                } else {
+                    Row(Modifier.background(c.subtle,Pill).padding(2.dp)) {
+                        Capsule("单图装裱", selected = !collage) { collageDraft = false }
+                        Capsule("拼图", selected = collage) { collageDraft = true }
+                    }
+                    Capsule("重置草稿") { resetting = true }
                 }
-                Capsule("重置草稿") { resetting = true }
                 stages.forEachIndexed { i, color ->
                     Box(Modifier.size(19.dp).clip(CircleShape).border(1.dp, if (stage==i) c.accent else c.elevated,CircleShape)
                         .padding(3.dp).background(color,CircleShape).semantics { contentDescription = "舞台底色 ${i+1}" }
                         .clickable { stage = i })
                 }
             }
-            Capsule("导出 ${queue.size}", primary = true) { output = true }
+            if (colorOnly) {
+                Capsule(if (mat.hasColor) "重置调色" else "原图", selected = mat.hasColor) {
+                    if (mat.hasColor) changeTone(mat.resetColor())
+                }
+            } else {
+                Capsule("导出 ${queue.size}", primary = true) { output = true }
+            }
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(stages[stage]),contentAlignment = Alignment.Center) {
                 val index = queue.indexOf(photo)
@@ -211,10 +222,40 @@ fun ExportStudioScreen(
                                 .clickable { selected = item.uri },contentScale = ContentScale.Crop)
                         }
                     }
-                    if (!collage) Capsule(names[mat.kind.ordinal]) { all = true }
+                    if (!collage && !colorOnly) Capsule(names[mat.kind.ordinal]) { all = true }
                 }
             }
-        if (collage) {
+        if (colorOnly) {
+            Rail {
+                Capsule(if (local) "单图覆写" else "全局生效", selected = local) {
+                    if (local) overrides.remove(photo.uri) else overrides[photo.uri] = mat
+                }
+                Capsule("移出队列") {
+                    update(photo.copy(queued = false))
+                    state.notice = "已将当前照片移出导出队列"
+                }
+            }
+            Column(Modifier.heightIn(max = 268.dp).verticalScroll(rememberScrollState())) {
+                ColorControls(
+                    mat = mat,
+                    luts = luts,
+                    error = lutError,
+                    onChange = ::changeTone,
+                    onImport = { lutPicker.launch(arrayOf("*/*")) },
+                    onDelete = { item ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) { deleteLut(context.lutsDir(), item.id) }
+                            luts = withContext(Dispatchers.IO) { listLuts(context.lutsDir()) }
+                            if (global.value.lutPath == item.path) global.value = global.value.copy(lutPath = null)
+                            overrides.keys.toList().forEach { key ->
+                                val ov = overrides[key]
+                                if (ov?.lutPath == item.path) overrides[key] = ov.copy(lutPath = null)
+                            }
+                        }
+                    }
+                )
+            }
+        } else if (collage) {
             val i = queue.indexOf(photo)
             fun move(to: Int) {
                 selected = photo.uri
@@ -266,18 +307,18 @@ fun ExportStudioScreen(
                 }
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val cell = maxWidth/5
+                val cell = maxWidth/4
                 val x by animateDpAsState(cell * tab, if (ReduceMotion.current) snap() else spring(.74f), label = "工具栏")
                 Row {
-                    listOf("边框","调色","信息条","水印","模板").forEachIndexed { i, name ->
+                    listOf("边框","信息条","水印","模板").forEachIndexed { i, name ->
                         Box(Modifier.width(cell).height(38.dp).clickable { tab=i },contentAlignment = Alignment.Center) {
-                            Text(name,color = if (i==tab) c.accent else c.secondary,fontSize = 13.5.sp)
+                            Text(name,color = if (i==tab) c.accent else c.secondary,fontSize = 14.sp)
                         }
                     }
                 }
                 Box(Modifier.align(Alignment.BottomStart).offset(x=x+cell/2-14.dp).size(28.dp,2.dp).background(c.accent,Pill))
             }
-            val toolHeight = if (tab == 0 && mat.kind in listOf(FrameKind.JOURNEY,FrameKind.CAMERA_FLIP) || tab == 1 || tab == 3) 250.dp else 184.dp
+            val toolHeight = if (tab == 0 && mat.kind in listOf(FrameKind.JOURNEY,FrameKind.CAMERA_FLIP) || tab == 2) 250.dp else 184.dp
             val scroll = key(tab) { rememberScrollState() }
             Column(Modifier.heightIn(max = toolHeight).verticalScroll(scroll)) {
                 when (tab) {
@@ -294,25 +335,7 @@ fun ExportStudioScreen(
                         if (mat.kind == FrameKind.CAMERA_FLIP) DeviceControls(state,mat,photo.camera,::change)
                         else FrameControls(mat, ::change)
                     }
-                    1 -> ColorControls(
-                        mat = mat,
-                        luts = luts,
-                        error = lutError,
-                        onChange = ::changeTone,
-                        onImport = { lutPicker.launch(arrayOf("*/*")) },
-                        onDelete = { item ->
-                            scope.launch {
-                                withContext(Dispatchers.IO) { deleteLut(context.lutsDir(), item.id) }
-                                luts = withContext(Dispatchers.IO) { listLuts(context.lutsDir()) }
-                                if (global.value.lutPath == item.path) global.value = global.value.copy(lutPath = null)
-                                overrides.keys.toList().forEach { key ->
-                                    val ov = overrides[key]
-                                    if (ov?.lutPath == item.path) overrides[key] = ov.copy(lutPath = null)
-                                }
-                            }
-                        }
-                    )
-                    2 -> {
+                    1 -> {
                         Rail { Capsule("信息条", selected = mat.caption) { change(mat.copy(caption = !mat.caption)) } }
                         Rail {
                             listOf("经典","分栏","居中","极简").forEachIndexed { i, label ->
@@ -326,7 +349,7 @@ fun ExportStudioScreen(
                         OutlinedTextField(mat.subtitle,{ change(mat.copy(subtitle = it.take(80))) },
                             label = { Text("拍摄参数 / 地点日期") },enabled = mat.caption,singleLine = true)
                     }
-                    3 -> {
+                    2 -> {
                         var position by remember { mutableStateOf(false) }
                         if (position) StudioSheet({ position = false }) {
                             Rail {
@@ -426,6 +449,44 @@ fun ExportStudioScreen(
 }
 
 @Composable
+private fun PikaSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f
+) {
+    val c = Pika.current
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.height(28.dp),
+        enabled = enabled,
+        valueRange = valueRange,
+        thumb = {
+            Box(
+                Modifier.size(16.dp)
+                    .shadow(3.dp, CircleShape)
+                    .background(c.surface, CircleShape)
+                    .border(2.dp, if (enabled) c.accent else c.secondary.copy(.4f), CircleShape)
+            )
+        },
+        track = { sliderState ->
+            SliderDefaults.Track(
+                sliderState = sliderState,
+                modifier = Modifier.height(4.dp),
+                drawStopIndicator = null,
+                thumbTrackGapSize = 0.dp,
+                colors = SliderDefaults.colors(
+                    activeTrackColor = c.accent,
+                    inactiveTrackColor = c.elevated
+                )
+            )
+        }
+    )
+}
+
+@Composable
 private fun ColorControls(
     mat: Mat,
     luts: List<LutItem>,
@@ -461,7 +522,7 @@ private fun ColorControls(
         if (mat.lutPath != null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("滤镜强度", color = c.secondary, fontSize = 12.sp)
-                Slider(mat.lutStrength, { onChange(mat.copy(lutStrength = it.roundToInt().toFloat())) }, Modifier.weight(1f), valueRange = 0f..100f)
+                PikaSlider(mat.lutStrength, { onChange(mat.copy(lutStrength = it.roundToInt().toFloat())) }, Modifier.weight(1f), valueRange = 0f..100f)
                 Text("${mat.lutStrength.roundToInt()}%", color = c.text, style = MaterialTheme.typography.labelMedium)
             }
         }
@@ -478,7 +539,7 @@ private fun ColorControls(
         val formatted = if (param == 0) "%+.2f EV".format(current) else "${if (current > 0) "+" else ""}${current.roundToInt()}"
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(params[param], color = c.secondary, fontSize = 12.sp)
-            Slider(
+            PikaSlider(
                 value = current,
                 onValueChange = { raw ->
                     val v = if (param == 0) (raw * 20f).roundToInt() / 20f else raw.roundToInt().toFloat()
@@ -511,7 +572,7 @@ private fun Adjustment(names: List<String>, values: List<Double>, ranges: List<C
         names.forEachIndexed { i, name -> Capsule(name, selected = i == axis) { axis = i } }
     }
     Row(Modifier.padding(horizontal = 14.dp),verticalAlignment = Alignment.CenterVertically) {
-        Slider(values[axis].toFloat(), { change(axis,it.toDouble()) },
+        PikaSlider(values[axis].toFloat(), { change(axis,it.toDouble()) },
             Modifier.weight(1f).semantics { contentDescription = names[axis] }, valueRange = ranges[axis])
         Text(if (axis == 3) "${values[axis].roundToInt()}°" else "${(values[axis]*100).roundToInt()}%",Modifier.width(54.dp))
     }
@@ -551,9 +612,8 @@ private fun FrameControls(mat: Mat, change: (Mat) -> Unit) {
             Capsule("留白 $width") { adjusting = true }
         } else {
             Text("卡纸留白", color = c.secondary, fontSize = 12.sp)
-            Slider(mat.width, { change(mat.copy(width = it)) }, Modifier.weight(1f),
-                enabled = mat.kind != FrameKind.NONE, valueRange = 0f..20f,
-                colors = SliderDefaults.colors(inactiveTrackColor = c.elevated))
+            PikaSlider(mat.width, { change(mat.copy(width = it)) }, Modifier.weight(1f),
+                enabled = mat.kind != FrameKind.NONE, valueRange = 0f..20f)
             Text(width, color = c.text, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             if (advanced) Capsule("完成", selected = true) { adjusting = false }
         }
@@ -711,7 +771,7 @@ private fun OutputSheet(
             }
             if (format == FileFormat.JPG) {
                 Text("JPG 质量   ${quality.roundToInt()}", fontSize = 13.sp)
-                Slider(quality,{ quality=it },valueRange = 50f..100f)
+                PikaSlider(quality,{ quality=it },Modifier.fillMaxWidth(),valueRange = 50f..100f)
             }
             if (layout == null) {
                 OutlinedTextField(template, { template = it.take(256) }, singleLine = true,

@@ -7,6 +7,7 @@ import uniffi.pika_core.BurstInput
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
@@ -16,8 +17,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -218,7 +225,55 @@ fun GalleryScreen(
             }
             Capsule("新建集合") { adding = true }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        val tileBounds = remember { mutableStateMapOf<String, Rect>() }
+        var gridOrigin by remember { mutableStateOf(Offset.Zero) }
+        val latestVisible by rememberUpdatedState(visible)
+        val latestSelected by rememberUpdatedState(selected)
+        fun hitIndex(localOffset: Offset): Int {
+            val rootPos = gridOrigin + localOffset
+            val list = latestVisible
+            for (idx in list.indices) {
+                val rect = tileBounds[list[idx].uri] ?: continue
+                if (rect.contains(rootPos)) return idx
+            }
+            return -1
+        }
+        Box(
+            Modifier.weight(1f).fillMaxWidth()
+                .onGloballyPositioned { gridOrigin = it.positionInRoot() }
+                .pointerInput(Unit) {
+                    var dragStartIdx = -1
+                    var dragSelectMode = true
+                    var baseSelection = emptySet<String>()
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { offset ->
+                            val idx = hitIndex(offset)
+                            if (idx >= 0) {
+                                multi = true
+                                dragStartIdx = idx
+                                baseSelection = latestSelected
+                                val uri = latestVisible[idx].uri
+                                dragSelectMode = uri !in baseSelection
+                                selected = if (dragSelectMode) baseSelection + uri else baseSelection - uri
+                            }
+                        },
+                        onDrag = { change, _ ->
+                            if (dragStartIdx >= 0) {
+                                change.consume()
+                                val idx = hitIndex(change.position)
+                                if (idx >= 0) {
+                                    val lo = minOf(dragStartIdx, idx)
+                                    val hi = maxOf(dragStartIdx, idx)
+                                    val rangeUris = latestVisible.subList(lo, hi + 1).map { it.uri }.toSet()
+                                    selected = if (dragSelectMode) baseSelection + rangeUris else baseSelection - rangeUris
+                                }
+                            }
+                        },
+                        onDragEnd = { dragStartIdx = -1 },
+                        onDragCancel = { dragStartIdx = -1 }
+                    )
+                }
+        ) {
             if (visible.isEmpty()) Text("暂无照片 · 切换筛选或画册", Modifier.align(Alignment.Center), color = c.secondary)
             LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = if (multi) 78.dp else 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -238,17 +293,12 @@ fun GalleryScreen(
                                 val chosen = p.uri in selected
                                 val shape = RoundedCornerShape(12.dp)
                                 Box(Modifier.weight(1f).aspectRatio(1.08f).clip(shape)
+                                    .onGloballyPositioned { tileBounds[p.uri] = it.boundsInRoot() }
                                     .background(c.subtle).then(if (chosen) Modifier.border(3.dp,c.accent,shape) else Modifier)
-                                    .combinedClickable(
-                                        onClick = {
-                                            if (!multi) open(p)
-                                            else selected = if (chosen) selected - p.uri else selected + p.uri
-                                        },
-                                        onLongClick = {
-                                            multi = true
-                                            selected = if (chosen) selected - p.uri else selected + p.uri
-                                        }
-                                    )) {
+                                    .clickable {
+                                        if (!multi) open(p)
+                                        else selected = if (chosen) selected - p.uri else selected + p.uri
+                                    }) {
                                     MediaThumbnail(p,Modifier.fillMaxSize(),state.fill)
                                     if (p.kind == "video") Icon(Icons.Outlined.PlayArrow,"播放视频",Modifier.align(Alignment.Center)
                                         .background(Color.Black.copy(.5f),CircleShape).padding(5.dp),Color.White)
@@ -268,7 +318,7 @@ fun GalleryScreen(
                                             if (chosen) Icon(Icons.Outlined.Check, "已选中", Modifier.size(15.dp), c.onAccent)
                                         }
                                     }
-                                    if (p.queued && state.columns < 4) Icon(Icons.Outlined.Check,"待导出",Modifier.padding(9.dp)
+                                    if (!multi && p.queued && state.columns < 4) Icon(Icons.Outlined.Check,"待导出",Modifier.padding(9.dp)
                                         .background(c.accent,CircleShape).padding(4.dp).size(15.dp), c.onAccent)
                                     if (!multi && state.columns < 4) Text(if (filter == 5) p.camera else p.type, Modifier.align(Alignment.TopEnd).padding(9.dp)
                                         .background(Color.Black.copy(.56f),Pill).padding(horizontal = 8.dp, vertical = 3.dp),

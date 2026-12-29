@@ -7,9 +7,10 @@ Component({
     go(e: Tap) {
       const page = ds(e).page
       if (page === this.data.active || this.data.destination) return
+      const url = page === 'color' ? '/pages/export/export?studio=color' : '/pages/' + page + '/' + page
       this.setData({ destination: page }, () => {
         wx.redirectTo({
-          url: '/pages/' + page + '/' + page,
+          url,
           fail: () => this.setData({ destination: '' }),
         })
       })

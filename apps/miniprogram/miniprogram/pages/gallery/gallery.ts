@@ -5,6 +5,11 @@ import { bursts } from '../../core/burst'
 import { Photo } from '../../core/types'
 import { usageMark } from '../../services/usage'
 type Tile = Photo & { selected: boolean; stack: number; format: string }
+let dragAnchor = ''
+let dragBase: string[] = []
+let dragAdding = true
+let dragRects: { id: string; left: number; right: number; top: number; bottom: number }[] = []
+
 Page({
   data: {
     ...inset(),
@@ -103,8 +108,61 @@ Page({
   longpress(e: Tap) {
     const id = ds(e).id,
       { ids } = this.data
-    this.setData({ multi: true, ids: ids.includes(id) ? ids : [...ids, id] })
+    dragAnchor = id
+    dragBase = [...ids]
+    dragAdding = !ids.includes(id)
+    const next = dragAdding ? [...ids, id] : ids.filter((v) => v !== id)
+    this.setData({ multi: true, ids: next })
     this.refresh()
+    wx.createSelectorQuery()
+      .selectAll('.tile')
+      .fields({ dataset: true, rect: true })
+      .exec((res) => {
+        const nodes = (res?.[0] || []) as {
+          dataset?: { id?: string }
+          left: number
+          right: number
+          top: number
+          bottom: number
+        }[]
+        dragRects = nodes
+          .filter((n) => !!n.dataset?.id)
+          .map((n) => ({
+            id: String(n.dataset!.id),
+            left: n.left,
+            right: n.right,
+            top: n.top,
+            bottom: n.bottom,
+          }))
+      })
+  },
+  dragSelectMove(e: WechatMiniprogram.TouchEvent) {
+    if (!dragAnchor || !this.data.multi || !dragRects.length || !e.touches?.length) return
+    const { clientX: x, clientY: y } = e.touches[0]
+    const hit = dragRects.find((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+    if (!hit) return
+    const ordered = this.data.groups.reduce(
+      (acc, g) => acc.concat(g.items.map((item) => item.id)),
+      [] as string[],
+    )
+    const a = ordered.indexOf(dragAnchor)
+    const b = ordered.indexOf(hit.id)
+    if (a < 0 || b < 0) return
+    const range = ordered.slice(Math.min(a, b), Math.max(a, b) + 1)
+    const base = new Set(dragBase)
+    for (const rid of range) {
+      if (dragAdding) base.add(rid)
+      else base.delete(rid)
+    }
+    const next = Array.from(base)
+    if (next.length !== this.data.ids.length || next.some((v, i) => v !== this.data.ids[i])) {
+      this.setData({ ids: next })
+      this.refresh()
+    }
+  },
+  dragSelectEnd() {
+    dragAnchor = ''
+    dragRects = []
   },
   act(e: Tap) {
     const ids = this.data.ids,

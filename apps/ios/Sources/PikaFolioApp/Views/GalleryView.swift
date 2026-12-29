@@ -3,6 +3,13 @@ import PhotosUI
 import PikaNative
 import PikaFolioCore
 
+private struct GalleryCardFramesKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
 public struct GalleryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: PikaStore
@@ -14,6 +21,10 @@ public struct GalleryView: View {
     @State private var creating = false
     @State private var selection: [PhotosPickerItem] = []
     @State private var importing = false
+    @State private var cardFrames: [String: CGRect] = [:]
+    @State private var dragStartIdx: Int?
+    @State private var dragSelecting = true
+    @State private var dragBaseSelection: Set<String> = []
     let onOpenViewer: (String) -> Void
 
     public init(store: PikaStore, onOpenViewer: @escaping (String) -> Void) {
@@ -156,6 +167,9 @@ public struct GalleryView: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: store.columns), spacing: 6) {
                     ForEach(section) { item in
                         photoCard(item, height: CGFloat(312 / store.columns), radius: PikaRadius.gridPhoto, palette: p)
+                            .background(GeometryReader { geo in
+                                Color.clear.preference(key: GalleryCardFramesKey.self, value: [item.id: geo.frame(in: .named("galleryGrid"))])
+                            })
                             .overlay(alignment: .center) {
                                 if let count = counts[item.id] {
                                     Button(store.expanded.contains(item.id) ? "收起" : "连拍 \(count)") {
@@ -167,6 +181,31 @@ public struct GalleryView: View {
                 }
             }
         }
+        .coordinateSpace(name: "galleryGrid")
+        .onPreferenceChange(GalleryCardFramesKey.self) { cardFrames = $0 }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 14, coordinateSpace: .named("galleryGrid"))
+                .onChanged { value in
+                    guard store.isMultiSelect else { return }
+                    let hit = items.firstIndex { cardFrames[$0.id]?.contains(value.location) == true }
+                    guard let idx = hit else { return }
+                    if dragStartIdx == nil {
+                        let startHit = items.firstIndex { cardFrames[$0.id]?.contains(value.startLocation) == true } ?? idx
+                        dragStartIdx = startHit
+                        dragBaseSelection = store.selectedBatchIds
+                        dragSelecting = !dragBaseSelection.contains(items[startHit].id)
+                    }
+                    if let anchor = dragStartIdx {
+                        let lo = min(anchor, idx)
+                        let hi = max(anchor, idx)
+                        let rangeIds = Set(items[lo...hi].map(\.id))
+                        store.selectedBatchIds = dragSelecting
+                            ? dragBaseSelection.union(rangeIds)
+                            : dragBaseSelection.subtracting(rangeIds)
+                    }
+                }
+                .onEnded { _ in dragStartIdx = nil }
+        )
     }
 
     private var options: some View {
@@ -252,30 +291,44 @@ public struct GalleryView: View {
                     LinearGradient(colors: [.clear, Color.black.opacity(0.56)], startPoint: .center, endPoint: .bottom)
                 )
 
-            // 左上圆形香槟金/古铜导出队列徽章
+            // 多选态仅在右上角显示单一勾选框，非多选态在左上角显示入队徽章
             VStack {
                 HStack {
-                    if item.video == true {
-                        Image(systemName: "play.circle.fill").foregroundStyle(.white)
-                    } else {
-                    Button {
-                        store.toggleQueue(for: item.id)
-                    } label: {
-                        Circle()
-                            .fill(item.queuedForExport ? p.accent : Color.black.opacity(0.38))
-                            .frame(width: 22, height: 22)
-                            .overlay(
-                                Image(systemName: item.queuedForExport ? "checkmark" : "plus")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(item.queuedForExport ? p.accentText : .white)
-                            )
-                    }
-                    .buttonStyle(PikaScaleButtonStyle())
-                    .accessibilityLabel(item.queuedForExport ? "移出导出队列" : "加入导出队列")
+                    if !store.isMultiSelect {
+                        if item.video == true {
+                            Image(systemName: "play.circle.fill").foregroundStyle(.white)
+                        } else {
+                            Button {
+                                store.toggleQueue(for: item.id)
+                            } label: {
+                                Circle()
+                                    .fill(item.queuedForExport ? p.accent : Color.black.opacity(0.38))
+                                    .frame(width: 22, height: 22)
+                                    .overlay(
+                                        Image(systemName: item.queuedForExport ? "checkmark" : "plus")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(item.queuedForExport ? p.accentText : .white)
+                                    )
+                            }
+                            .buttonStyle(PikaScaleButtonStyle())
+                            .accessibilityLabel(item.queuedForExport ? "移出导出队列" : "加入导出队列")
+                        }
                     }
                     Spacer()
 
-                    if store.columns < 4 { Text(item.formatBadge)
+                    if store.isMultiSelect {
+                        Circle()
+                            .fill(isBatchSelected ? p.accent : Color.black.opacity(0.42))
+                            .frame(width: 22, height: 22)
+                            .overlay(Circle().strokeBorder(isBatchSelected ? p.accent : Color.white.opacity(0.9), lineWidth: 1.5))
+                            .overlay {
+                                if isBatchSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(p.accentText)
+                                }
+                            }
+                    } else if store.columns < 4 { Text(item.formatBadge)
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)

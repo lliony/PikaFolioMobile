@@ -4,7 +4,7 @@
   transform: translateX(-50%);
   background: var(--surface);
   padding: 8rpx;
-  width: 648rpx;
+  width: 688rpx;
   background-image: linear-gradient(#ffffff0d, #30160005);
   border-radius: 999rpx;
   z-index: 8;
@@ -15,12 +15,13 @@
 }
 .tab,
 .slider {
-  width: 216rpx;
+  width: 172rpx;
   height: 88rpx;
   min-height: 44px;
   position: relative;
   justify-content: center;
   font-weight: 600;
+  font-size: 24rpx;
 }
 .slider {
   position: absolute;
@@ -31,20 +32,25 @@
   border-radius: 999rpx;
   transition: transform 0.35s cubic-bezier(0.2, 0.85, 0.3, 1.12);
 }
-.slider.settings { transform: translateX(200%); }
-.slider.export {
+.slider.color {
   transform: translateX(100%);
 }
+.slider.export {
+  transform: translateX(200%);
+}
+.slider.settings {
+  transform: translateX(300%);
+}
 .count {
-  width: 44rpx;
-  height: 44rpx;
+  width: 36rpx;
+  height: 36rpx;
   text-align: center;
-  line-height: 44rpx;
+  line-height: 36rpx;
   background: var(--accent);
   color: var(--on);
   border-radius: 50%;
-  font-size: 20rpx;
+  font-size: 19rpx;
 }
-.tab { gap: 9rpx; transition: transform 0.17s; }
+.tab { gap: 6rpx; transition: transform 0.17s; }
 .tab:active { transform: scale(0.93); }
-.tab .icon { width: 34rpx; height: 34rpx; }
+.tab .icon { width: 30rpx; height: 30rpx; }

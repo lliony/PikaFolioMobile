@@ -253,7 +253,7 @@ test('三栏导航、缺件定位、单图标定保存、筛选、删除及缓�
   assert.doesNotMatch(xml('pages/devices/devices'), /floating-tab-bar/)
   assert.deepEqual(
     [...xml('components/floating-tab-bar/index').matchAll(/data-page="(\w+)"/g)].map((m) => m[1]),
-    ['gallery', 'export', 'settings'],
+    ['gallery', 'color', 'export', 'settings'],
   )
   require('../.build/pages/devices/devices')
   page.onLoad({ id: flip.name })
