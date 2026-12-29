@@ -69,19 +69,15 @@
         <view class="row featured">
           <scroll-view scroll-x class="rail grow">
             <view class="row">
-              <block wx:for="{{frames}}" wx:for-index="fi" wx:key="key">
-                <view wx:if="{{fi<6}}" class="card {{t.frame===item.key?'active':''}}" data-k="frame" data-v="{{item.key}}" bindtap="setting">
-                  <view class="mini {{item.key}}">
-                    <image src="{{list[index].path}}" mode="aspectFill"/>
-                  </view>
-                  {{item.name}}
-                </view>
-              </block>
+              <view wx:for="{{featuredFrames}}" wx:key="key" class="card {{t.frame===item.key?'active':''}}" data-k="frame" data-v="{{item.key}}" bindtap="setting">
+                <image class="schematic" src="/borders/{{item.key}}.svg" mode="aspectFit"/>
+                <text class="cardName">{{item.name}}</text>
+              </view>
             </view>
           </scroll-view>
           <view class="card all" aria-role="button" data-k="sheet" data-i="frames" bindtap="pick">
             <image class="icon" src="/icons/grid.svg"/>
-            全部 14
+            <text class="cardName">全部 14</text>
           </view>
         </view>
         <view class="pill marginControl">
@@ -149,14 +145,22 @@
         <text class="heading">{{sheet==='frames'?'全部 14 款边框':'输出设置'}}</text>
         <button disabled="{{running}}" bindtap="close">关闭</button>
       </view>
-      <view wx:if="{{sheet==='frames'}}" class="frameGrid section">
-        <view class="card {{t.frame===item.key?'active':''}}" wx:for="{{frames}}" wx:for-index="fi" wx:key="key" data-k="frame" data-v="{{item.key}}" bindtap="setting">
-          <view class="mini {{item.key}}">
-            <image src="{{list[index].path}}" mode="aspectFill"/>
+      <block wx:if="{{sheet==='frames'}}">
+        <scroll-view scroll-x class="groupRail">
+          <view class="row">
+            <view wx:for="{{borderGroups}}" wx:key="*this" class="pill {{borderGroup===item?'selected':''}}" data-g="{{item}}" bindtap="pickBorderGroup">{{item}}</view>
           </view>
-          {{item.name}}
-        </view>
-      </view>
+        </scroll-view>
+        <scroll-view scroll-y class="frameScroll">
+          <view class="frameGrid">
+            <view class="card detailCard {{t.frame===item.key?'active':''}}" wx:for="{{visibleFrames}}" wx:key="key" data-k="frame" data-v="{{item.key}}" bindtap="setting">
+              <image class="schematic detailSchematic" src="/borders/{{item.key}}.svg" mode="aspectFit"/>
+              <text class="cardName">{{item.name}}</text>
+              <text class="cardSub">{{item.subtitle}}</text>
+            </view>
+          </view>
+        </scroll-view>
+      </block>
       <block wx:else>
         <block wx:if="{{!running&&!results.length}}">
           <view class="row section presets">

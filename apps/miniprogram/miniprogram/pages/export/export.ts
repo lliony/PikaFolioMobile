@@ -41,6 +41,23 @@ type Job = { scene: Scene; name: string; status: string; path?: string }
 let revision = 0,
   paused = false,
   jobs: Job[] = []
+const borderGroups = ['全部', '经典', '胶片', '创意', '设备'] as const
+const borderCatalog = [
+  { key: 'brand', name: frames.brand, subtitle: '厂商徽标与参数', group: '经典' },
+  { key: 'polaroid', name: frames.polaroid, subtitle: '经典厚底相纸', group: '经典' },
+  { key: 'film-scan', name: frames['film-scan'], subtitle: '35mm 片轨边码', group: '胶片' },
+  { key: 'journey', name: frames.journey, subtitle: '车窗舷窗取景', group: '创意' },
+  { key: 'camera-flip', name: frames['camera-flip'], subtitle: '机身屏幕实拍', group: '设备' },
+  { key: 'solid', name: frames.solid, subtitle: '极简均匀卡纸', group: '经典' },
+  { key: 'none', name: frames.none, subtitle: '满幅原图直出', group: '经典' },
+  { key: 'floating', name: frames.floating, subtitle: '柔焦底衬浮影', group: '经典' },
+  { key: 'film', name: frames.film, subtitle: '上下齿孔电影感', group: '胶片' },
+  { key: 'poster', name: frames.poster, subtitle: '展览大图排版', group: '胶片' },
+  { key: 'fuji-recipe', name: frames['fuji-recipe'], subtitle: '胶片模拟参数卡', group: '胶片' },
+  { key: 'travel', name: frames.travel, subtitle: '邮戳明信片', group: '创意' },
+  { key: 'torn', name: frames.torn, subtitle: '手作毛边纸纹', group: '创意' },
+  { key: 'popout', name: frames.popout, subtitle: '主体跃出边框', group: '创意' },
+]
 Page({
   data: {
     ...inset(),
@@ -57,7 +74,11 @@ Page({
     tab: 0,
     sheet: '',
     stages: ['', '#ffffff', '#878787', '#101112'],
-    frames: labels(frames),
+    frames: borderCatalog,
+    featuredFrames: borderCatalog.slice(0, 6),
+    visibleFrames: borderCatalog,
+    borderGroups,
+    borderGroup: '全部',
     layouts: labels(layouts),
     crops,
     captions,
@@ -378,6 +399,14 @@ Page({
     const { k, v } = ds(e)
     this.edit({ [k]: v })
     if (this.data.sheet === 'frames') this.setData({ sheet: '' })
+  },
+  pickBorderGroup(e: Tap) {
+    const group = String(ds(e).g || '全部')
+    this.setData({
+      borderGroup: group,
+      visibleFrames:
+        group === '全部' ? borderCatalog : borderCatalog.filter((f) => f.group === group),
+    })
   },
   field(e: Input) {
     const k = e.currentTarget.dataset.k,

@@ -18,6 +18,7 @@ public struct ExportStudioView: View {
     @State private var activeIndex: Int = 0
     @State private var stageTone: Int = 0
     @State private var showAllBordersSheet = false
+    @State private var borderGroup = "全部"
     @State private var adjustingMargin = false
     @State private var importingMark = false
     @Environment(DeviceLibrary.self) private var devices
@@ -247,21 +248,21 @@ public struct ExportStudioView: View {
                     }
                 } else if activeTab == .frame {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 7) {
-                            ForEach(BorderType.featuredSix) { b in
+                        HStack(spacing: 8) {
+                            ForEach(BorderCatalogUI.featured) { b in
                                 let selected = spec.type == b
                                 Button {
                                     store.updateBorderSpec(for: photo.id) { $0.type = b; if b == .none || b == .brand { $0.showCaption = b == .brand } }
                                 } label: {
                                     VStack(spacing: 4) {
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .strokeBorder(selected ? p.accent : p.textSub, lineWidth: 1.4)
-                                            .frame(width: 24, height: 20)
+                                        BorderSchematicView(type: b, palette: p)
+                                            .frame(width: 56, height: 42)
                                         Text(b.displayName)
                                             .font(.system(size: 10.5, weight: selected ? .bold : .medium))
                                             .foregroundStyle(selected ? p.accent : p.text)
+                                            .lineLimit(1)
                                     }
-                                    .frame(width: 66, height: 54)
+                                    .frame(width: 74, height: 74)
                                     .background(
                                         RoundedRectangle(cornerRadius: PikaRadius.frameCard, style: .continuous)
                                             .fill(selected ? p.accentSoft : p.surface)
@@ -275,14 +276,14 @@ public struct ExportStudioView: View {
                             }
 
                             Button { showAllBordersSheet = true } label: {
-                                VStack(spacing: 4) {
+                                VStack(spacing: 5) {
                                     Image(systemName: "square.grid.2x2")
-                                        .font(.system(size: 15, weight: .semibold))
+                                        .font(.system(size: 18, weight: .semibold))
                                     Text("全部 14")
-                                        .font(.system(size: 10.5, weight: .bold))
+                                        .font(.system(size: 11, weight: .bold))
                                 }
                                 .foregroundStyle(p.accent)
-                                .frame(width: 66, height: 54)
+                                .frame(width: 74, height: 74)
                                 .background(
                                     RoundedRectangle(cornerRadius: PikaRadius.frameCard, style: .continuous)
                                         .fill(p.surfaceSubtle)
@@ -645,9 +646,10 @@ public struct ExportStudioView: View {
     }
 
     private func allBordersSheet(photo: PhotoAsset, spec: BorderSpec, palette p: PikaPalette) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let items = borderGroup == "全部" ? BorderCatalogUI.all : BorderCatalogUI.all.filter { $0.group == borderGroup }
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("全部 14 款单图边框")
+                Text("全部单图边框 · \(items.count)")
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(p.text)
                 Spacer()
@@ -656,37 +658,59 @@ public struct ExportStudioView: View {
                     .foregroundStyle(p.accent)
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
-                ForEach(BorderType.allCases) { b in
-                    let active = spec.type == b
-                    Button {
-                        store.updateBorderSpec(for: photo.id) { $0.type = b; if b == .none || b == .brand { $0.showCaption = b == .brand } }
-                        showAllBordersSheet = false
-                    } label: {
-                        VStack(spacing: 5) {
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .strokeBorder(active ? p.accent : p.textSub, lineWidth: 1.4)
-                                .frame(width: 26, height: 22)
-                            Text(b.displayName)
-                                .font(.system(size: 10.5, weight: active ? .bold : .medium))
-                                .foregroundStyle(active ? p.accent : p.text)
-                                .lineLimit(1)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(BorderCatalogUI.groups, id: \.self) { g in
+                        let active = borderGroup == g
+                        Button { borderGroup = g } label: {
+                            PikaCeramicPill(palette: p, isActive: active) {
+                                Text(g)
+                                    .font(.system(size: 12, weight: active ? .bold : .medium))
+                                    .foregroundStyle(active ? p.accent : p.text)
+                            }
                         }
-                        .frame(maxWidth: .infinity, minHeight: 60)
-                        .background(
-                            RoundedRectangle(cornerRadius: PikaRadius.frameCard, style: .continuous)
-                                .fill(active ? p.accentSoft : p.surfaceSubtle)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: PikaRadius.frameCard, style: .continuous)
-                                        .strokeBorder(active ? p.accent : p.hairline, lineWidth: 1.2)
-                                )
-                        )
+                        .buttonStyle(PikaScaleButtonStyle())
                     }
-                    .buttonStyle(PikaScaleButtonStyle())
-
                 }
             }
-            Spacer()
+
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                    ForEach(items) { meta in
+                        let b = meta.type
+                        let active = spec.type == b
+                        Button {
+                            store.updateBorderSpec(for: photo.id) { $0.type = b; if b == .none || b == .brand { $0.showCaption = b == .brand } }
+                            showAllBordersSheet = false
+                        } label: {
+                            VStack(spacing: 4) {
+                                BorderSchematicView(type: b, palette: p)
+                                    .frame(width: 72, height: 54)
+                                Text(b.displayName)
+                                    .font(.system(size: 11.5, weight: active ? .bold : .semibold))
+                                    .foregroundStyle(active ? p.accent : p.text)
+                                    .lineLimit(1)
+                                Text(meta.subtitle)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(p.textSub)
+                                    .lineLimit(1)
+                            }
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 6)
+                            .frame(maxWidth: .infinity)
+                            .background(
+                                RoundedRectangle(cornerRadius: PikaRadius.frameCard, style: .continuous)
+                                    .fill(active ? p.accentSoft : p.surfaceSubtle)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: PikaRadius.frameCard, style: .continuous)
+                                            .strokeBorder(active ? p.accent : p.hairline, lineWidth: 1.2)
+                                    )
+                            )
+                        }
+                        .buttonStyle(PikaScaleButtonStyle())
+                    }
+                }
+            }
         }
         .padding(18)
         .background(p.surface.ignoresSafeArea())

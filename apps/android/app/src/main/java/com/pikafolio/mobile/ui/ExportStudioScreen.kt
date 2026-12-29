@@ -29,9 +29,7 @@ import com.pikafolio.mobile.ffi.*
 import kotlinx.coroutines.*
 
 import androidx.compose.ui.geometry.*
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.*
 import uniffi.pika_core.*
 import kotlin.math.roundToInt
@@ -236,17 +234,19 @@ fun ExportStudioScreen(
                 }
                 Box(Modifier.align(Alignment.BottomStart).offset(x=x+cell/2-14.dp).size(28.dp,2.dp).background(c.accent,Pill))
             }
-            val toolHeight = if (tab == 0 && mat.kind in listOf(FrameKind.JOURNEY,FrameKind.CAMERA_FLIP) || tab == 2) 230.dp else 166.dp
+            val toolHeight = if (tab == 0 && mat.kind in listOf(FrameKind.JOURNEY,FrameKind.CAMERA_FLIP) || tab == 2) 250.dp else 184.dp
             val scroll = key(tab) { rememberScrollState() }
             Column(Modifier.heightIn(max = toolHeight).verticalScroll(scroll)) {
                 when (tab) {
                     0 -> {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            for (i in 0..5) Box(Modifier.weight(1f)) {
-                                CardSample(i,mat.kind.ordinal == i) { choose(i) }
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            featuredBorderKinds.forEach { fk ->
+                                BorderStyleCard(fk, mat.kind == fk) { choose(fk.ordinal) }
                             }
-                            Box(Modifier.weight(1f)) { CardSample(-1,false) { all = true } }
+                            BorderStyleCard(null, false) { all = true }
                         }
                         if (mat.kind == FrameKind.CAMERA_FLIP) DeviceControls(state,mat,photo.camera,::change)
                         else FrameControls(mat, ::change)
@@ -331,12 +331,22 @@ fun ExportStudioScreen(
         }
     }
     if (all) StudioSheet({ all = false }) {
-        Text("全部边框  ·  14", style = MaterialTheme.typography.titleLarge, color = c.text)
-
-        names.indices.chunked(4).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { i -> Box(Modifier.weight(1f)) { CardSample(i,mat.kind.ordinal == i) { choose(i) } } }
-                repeat(4-row.size) { Spacer(Modifier.weight(1f)) }
+        var group by remember { mutableStateOf("全部") }
+        val visibleBorders = if (group == "全部") borderCatalog else borderCatalog.filter { it.group == group }
+        Text("全部边框 · ${visibleBorders.size}", style = MaterialTheme.typography.titleLarge, color = c.text)
+        Rail {
+            borderGroups.forEach { g ->
+                Capsule(g, selected = group == g) { group = g }
+            }
+        }
+        visibleBorders.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { meta ->
+                    Box(Modifier.weight(1f)) {
+                        BorderStyleCard(meta.kind, mat.kind == meta.kind, detailed = true) { choose(meta.kind.ordinal) }
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -435,30 +445,6 @@ private fun Artwork(photos: List<Photo>, mat: Mat, layout: CollageKind?, layers:
     val image = bitmap
     if (failure || image == null) Text(if (failure) "预览失败，请检查照片权限或尺寸" else "正在装裱…", color = Pika.current.secondary)
     else Image(image.asImageBitmap(),"作品预览",Modifier.fillMaxWidth(.98f).fillMaxHeight().padding(top = 53.dp,bottom = 12.dp).then(drag))
-}
-
-@Composable
-private fun CardSample(i: Int, active: Boolean, choose: () -> Unit) {
-    val c = Pika.current
-    val shape = RoundedCornerShape(18.dp)
-    Column(Modifier.width(64.dp).height(78.dp).clip(shape)
-        .background(if (active) c.accent.copy(.1f) else c.surface)
-        .then(if (active) Modifier.border(1.2.dp,c.accent,shape) else Modifier)
-        .drawBehind {
-            if (i < 0) drawRoundRect(c.secondary,cornerRadius = CornerRadius(18.dp.toPx()),
-                style = Stroke(3f,pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f,7f))))
-        }.clickable(onClick = choose),Arrangement.Center,Alignment.CenterHorizontally) {
-        if (i < 0) Icon(Icons.Outlined.GridView,"全部边框",Modifier.size(35.dp),c.secondary)
-        else Canvas(Modifier.size(39.dp,35.dp)) {
-            val pad = if (i == 0) 0f else size.width*.11f
-            val bottom = pad*when (i) { 2 -> 1.8f; 3 -> 2.4f; 5 -> 3f; else -> 1f }
-            drawRect(if (i==4) Color.Black else Color.White)
-            drawRect(c.elevated,style=Stroke(1f))
-            drawRect(Color(0xFF948572),Offset(pad,pad),Size(size.width-2*pad,size.height-pad-bottom))
-            if (i == 2 || i == 5) drawLine(Color.DarkGray,Offset(pad,size.height-pad),Offset(size.width/2,size.height-pad),2f)
-        }
-        Text(if (i<0) "全部14" else names[i], Modifier.padding(top=4.dp), maxLines = 1, color = if (active) c.accent else c.text, fontSize = 10.sp)
-    }
 }
 
 @Composable
