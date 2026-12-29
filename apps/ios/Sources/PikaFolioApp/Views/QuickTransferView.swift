@@ -179,6 +179,7 @@ struct QuickTransferView: View {
                     items.removeAll { $0.id == file.id }
                 } catch { store.failedDownloads.append(file); failed += 1 }
             }
+            if files.count - failed > 0 { store.markUsageFeature(.transfer) }
             message = "已入收件箱 \(files.count-failed) 张 · 失败 \(failed) 张"
             if failed > 0 { tab = 3 }
         }
@@ -195,6 +196,7 @@ struct QuickTransferView: View {
                     store.sendIDs.remove(photo.id); store.failedUploads.remove(photo.id)
                 } else { store.failedUploads.insert(photo.id); failed += 1 }
             }
+            if photos.count - failed > 0 { store.markUsageFeature(.transfer) }
             message = "已发送 \(photos.count-failed) 项 · 失败 \(failed) 项"
             if failed > 0 { tab = 3 }
         }

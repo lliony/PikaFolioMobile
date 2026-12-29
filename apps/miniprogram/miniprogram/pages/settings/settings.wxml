@@ -25,6 +25,33 @@
     </view>
   </view>
   <view class="panel">
+    <view class="heading">使用统计</view>
+    <view class="between section">
+      <view class="grow">
+        <view>基础使用统计</view>
+        <view class="note">仅记录启动、前台活跃、版本与匿名设备型号/系统版本，不含照片、路径或个人信息</view>
+      </view>
+      <switch checked="{{usage.basic}}" disabled="{{usage.deleting}}" bindchange="toggleUsageBasic" color="#915108"/>
+    </view>
+    <view class="between section">
+      <view class="grow">
+        <view>功能使用统计</view>
+        <view class="note">仅统计看图、评分、裁切、调色、导出、拼图与快传的每日汇总次数</view>
+      </view>
+      <switch checked="{{usage.features}}" disabled="{{!usage.basic || usage.deleting}}" bindchange="toggleUsageFeatures" color="#915108"/>
+    </view>
+    <view class="note section">默认关闭，免登录使用，可随时关闭撤回授权或删除已上报数据。正式环境上报需在微信公众平台将 https://pika.forbettter.site 加入 request 合法域名。</view>
+    <view class="between section" wx:if="{{usage.canDelete || usage.deleting || usage.revoking || usageDeleted}}">
+      <view class="note grow">
+        <text wx:if="{{usage.deleting}}">正在提交删除请求…</text>
+        <text wx:elif="{{usage.revoking && !usage.basic}}">正在撤回上报授权…</text>
+        <text wx:elif="{{usageDeleted}}">已删除已上报统计数据</text>
+        <text wx:else>可随时请求删除本设备已上报的统计数据</text>
+      </view>
+      <button wx:if="{{usage.canDelete}}" disabled="{{usage.deleting}}" bindtap="deleteUsage">删除已上报数据</button>
+    </view>
+  </view>
+  <view class="panel">
     <view class="heading">本地隐私</view>
     <view class="note section">导入照片、机身、标签和模板保存在微信本地空间。清除小程序数据会移除这些副本。快传仅向配对的桌面端发送照片。转发备份会分享已登记机身，不包含私有机身。导出到系统相册需要写入权限。</view>
     <view class="note section">诊断仅含版本、平台、主题、图库和队列计数。排除照片、路径、地址、PIN 与令牌。</view>

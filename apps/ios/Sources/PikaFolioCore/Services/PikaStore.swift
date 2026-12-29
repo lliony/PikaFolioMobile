@@ -2,6 +2,9 @@ import ImageIO
 import Foundation
 import Observation
 import PikaNative
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public enum GalleryFilter: String, CaseIterable, Identifiable, Sendable {
     case all = "全部"
@@ -99,6 +102,10 @@ public final class PikaStore {
     private var tagged: Set<String> = []
     private var keys: [String:String] = [:]
     public private(set) var catalog: CatalogHandle?
+    public private(set) var usage: UsageHandle?
+    public var usageStatus: UsageStatus?
+    @ObservationIgnored private var usageEpoch = 0
+    @ObservationIgnored private var toneMarkedKeys = Set<String>()
     public var quickClient: QuickClient?
     public var online = false
     public var transferring = false
@@ -170,16 +177,120 @@ public final class PikaStore {
         }
         return queuedAssets.map { StudioTask(assets: [$0], border: borderSpec(for: $0.id), layout: nil) }
     }
+    public static func anonymousDeviceModel() -> String? {
+        var info = utsname()
+        guard uname(&info) == 0 else { return nil }
+        let capacity = MemoryLayout.size(ofValue: info.machine)
+        let value = withUnsafePointer(to: &info.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: capacity) {
+                String(cString: $0)
+            }
+        }.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    public static func anonymousOSVersion() -> String? {
+        #if os(iOS) && canImport(UIKit)
+        let version: String = if Thread.isMainThread {
+            MainActor.assumeIsolated { UIDevice.current.systemVersion }
+        } else {
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated { UIDevice.current.systemVersion }
+            }
+        }
+        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : "iOS " + trimmed
+        #else
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return "macOS \(v.majorVersion).\(v.minorVersion)"
+        #endif
+    }
+
     public static func live() -> PikaStore {
         let dir = URL.applicationSupportDirectory
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            return PikaStore(catalogPath: dir.appending(path: "pika.sqlite").path)
+            let usage = try? UsageHandle(
+                storagePath: dir.appending(path: "usage.json").path,
+                platform: .ios,
+                device: anonymousDeviceModel(),
+                osVersion: anonymousOSVersion()
+            )
+            return PikaStore(catalogPath: dir.appending(path: "pika.sqlite").path, usage: usage)
         } catch {
             let store = PikaStore()
             store.issue = error.localizedDescription
             return store
         }
+    }
+
+    @discardableResult
+    public func refreshUsageStatus() -> UsageStatus? {
+        guard let usage else { return nil }
+        do {
+            let next = try usage.status()
+            applyUsageStatus(next)
+            return next
+        } catch {
+            return usageStatus
+        }
+    }
+
+    public func configureUsage(basic: Bool, features: Bool) {
+        guard let usage else { return }
+        do {
+            let next = try usage.configure(basic: basic, features: features)
+            applyUsageStatus(next)
+        } catch { issue = "无法更新统计设置，请稍后重试" }
+    }
+
+    public func deleteUsageData() {
+        guard let usage else { return }
+        do {
+            let next = try usage.requestDelete()
+            applyUsageStatus(next)
+        } catch { issue = "无法提交删除请求，请稍后重试" }
+    }
+
+    public func markUsageReady() {
+        guard let usage else { return }
+        if let next = try? usage.markReady() { applyUsageStatus(next) }
+    }
+
+    public func markUsageActive() {
+        guard let usage else { return }
+        if let next = try? usage.markActive() { applyUsageStatus(next) }
+    }
+
+    public func flushUsage() {
+        usage?.flush()
+    }
+
+    public func markUsageFeature(_ feature: UsageFeature, category: String? = nil) {
+        guard let usage, usageStatus?.features == true else { return }
+        if let next = try? usage.markFeature(feature: feature, category: category) {
+            applyUsageStatus(next)
+        }
+    }
+
+    public func markToneUsed(for key: String) {
+        guard usageStatus?.features == true else { return }
+        let token = "\(usageEpoch):\(key)"
+        guard toneMarkedKeys.insert(token).inserted else { return }
+        markUsageFeature(.tone)
+    }
+
+    public func resetToneUsageSession(for key: String? = nil) {
+        if let key { toneMarkedKeys.remove("\(usageEpoch):\(key)") }
+        else { toneMarkedKeys.removeAll() }
+    }
+
+    private func applyUsageStatus(_ next: UsageStatus) {
+        if usageStatus?.basic != next.basic || usageStatus?.features != next.features {
+            usageEpoch += 1
+            toneMarkedKeys.removeAll()
+        }
+        usageStatus = next
     }
     private func register(_ asset: PhotoAsset) throws -> PhotoAsset {
         var photo = asset
@@ -200,7 +311,8 @@ public final class PikaStore {
         try catalog?.savePreference(name: "imports", value: String(decoding: data, as: UTF8.self))
         assets = list
     }
-    private func edit(_ index: Int, _ change: (inout PhotoAsset) -> Void) {
+    @discardableResult
+    private func edit(_ index: Int, _ change: (inout PhotoAsset) -> Void) -> Bool {
         var photo = assets[index]
         change(&photo)
         do {
@@ -208,14 +320,22 @@ public final class PikaStore {
             photo.restore(try db.saveEdits(id: key, edits: photo.nativeEdits))
             if assets[index].queuedForExport != photo.queuedForExport { scheduleDraft() }
             assets[index] = photo
-        } catch { issue = error.localizedDescription }
+            return true
+        } catch {
+            issue = error.localizedDescription
+            return false
+        }
     }
     public func toggleCrop(for id: String) {
         setCrop(assets.first { $0.id == id }?.crop == .full ? .square : .original, for: id)
     }
     public func setCrop(_ ratio: CropRatio, for id: String) {
         guard let i = assets.firstIndex(where: { $0.id == id }) else { return }
-        edit(i) { $0.crop = $0.centerCrop(ratio) }
+        let before = assets[i].crop
+        let next = assets[i].centerCrop(ratio)
+        if edit(i, { $0.crop = next }), before != next {
+            markUsageFeature(.crop)
+        }
     }
     public func filterTags(_ ids: Set<Int64>) {
         do {
@@ -327,10 +447,14 @@ public final class PikaStore {
 
     public init(
         assets: [PhotoAsset] = PikaStore.sampleAssets,
-        renderBridge: PikaRenderBridge = NativeRenderBridge(), catalogPath: String = ":memory:"
+        renderBridge: PikaRenderBridge = NativeRenderBridge(),
+        catalogPath: String = ":memory:",
+        usage: UsageHandle? = nil
     ) {
         self.assets = assets
         self.renderBridge = renderBridge
+        self.usage = usage
+        self.usageStatus = try? usage?.status()
         defer { restoring = false }
         do {
             let db = try CatalogHandle(path: catalogPath)
@@ -429,12 +553,32 @@ public final class PikaStore {
 
     public func setRating(_ rating: Int, for assetId: String) {
         guard let idx = assets.firstIndex(where: { $0.id == assetId }) else { return }
-        edit(idx) { $0.rating = max(0, min(5, rating)) }
+        let clamped = max(0, min(5, rating))
+        let before = assets[idx].rating
+        if edit(idx, { $0.rating = clamped }), before != clamped {
+            markUsageFeature(.rate)
+        }
+    }
+
+    public func batchSetRating(_ rating: Int) {
+        let clamped = max(0, min(5, rating))
+        var changed = false
+        for idx in assets.indices where selectedBatchIds.contains(assets[idx].id) {
+            let before = assets[idx].rating
+            if edit(idx, { $0.rating = clamped }), before != clamped {
+                changed = true
+            }
+        }
+        if changed { markUsageFeature(.rate) }
     }
 
     public func setFlag(_ flag: AssetFlag, for assetId: String) {
         guard let idx = assets.firstIndex(where: { $0.id == assetId }) else { return }
-        edit(idx) { $0.flag = ($0.flag == flag) ? .none : flag }
+        let before = assets[idx].flag
+        let next: AssetFlag = (before == flag) ? .none : flag
+        if edit(idx, { $0.flag = next }), before != next {
+            markUsageFeature(.rate)
+        }
     }
 
     public func rotateCW90(for assetId: String) {
@@ -443,9 +587,14 @@ public final class PikaStore {
     }
 
     public func batchPickSelected() {
+        var changed = false
         for idx in assets.indices where selectedBatchIds.contains(assets[idx].id) {
-            edit(idx) { $0.flag = .picked }
+            let before = assets[idx].flag
+            if edit(idx, { $0.flag = .picked }), before != .picked {
+                changed = true
+            }
         }
+        if changed { markUsageFeature(.rate) }
     }
 
     public func batchAddSelectedToQueue() {

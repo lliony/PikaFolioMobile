@@ -396,4 +396,32 @@ extension NativeTests {
         XCTAssertEqual(plan.photo.w, 478)
         XCTAssertEqual(plan.photo.h, 312)
     }
+
+    func testUsageHandleDefaultOffDoesNotPersistOrUpload() throws {
+        let device = try XCTUnwrap(PikaStore.anonymousDeviceModel())
+        let osVersion = try XCTUnwrap(PikaStore.anonymousOSVersion())
+        XCTAssertFalse(device.isEmpty)
+        XCTAssertLessThanOrEqual(device.count, 64)
+        XCTAssertFalse(osVersion.isEmpty)
+        XCTAssertLessThanOrEqual(osVersion.count, 32)
+        let file = try temp().appending(path: "usage.json")
+        let handle = try UsageHandle(
+            storagePath: file.path,
+            platform: .ios,
+            device: device,
+            osVersion: osVersion
+        )
+        let store = PikaStore(usage: handle)
+        XCTAssertEqual(store.usageStatus?.available, true)
+        XCTAssertEqual(store.usageStatus?.basic, false)
+        XCTAssertEqual(store.usageStatus?.features, false)
+        XCTAssertEqual(store.usageStatus?.canDelete, false)
+        XCTAssertEqual(store.usageStatus?.pending, false)
+        store.markUsageReady()
+        store.markUsageActive()
+        store.markUsageFeature(.view)
+        store.setRating(3, for: store.assets[0].id)
+        store.setCrop(.square, for: store.assets[0].id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
 }

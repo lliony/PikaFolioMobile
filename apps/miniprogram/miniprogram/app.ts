@@ -1,2 +1,14 @@
 import { recover } from './services/deviceBodies'
-App({ onLaunch: recover })
+import { usageActive, usageFlush, usageReady } from './services/usage'
+App({
+  onLaunch() {
+    recover()
+    usageReady()
+  },
+  onShow() {
+    usageActive()
+  },
+  onHide() {
+    usageFlush()
+  },
+})

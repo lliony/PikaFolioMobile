@@ -3,6 +3,7 @@ import { importAlbum } from '../../services/media'
 import { day } from '../../core/naming'
 import { bursts } from '../../core/burst'
 import { Photo } from '../../core/types'
+import { usageMark } from '../../services/usage'
 type Tile = Photo & { selected: boolean; stack: number; format: string }
 Page({
   data: {
@@ -130,7 +131,10 @@ Page({
         else db.collect(name, ids)
         this.multi()
       })
+    const changedKeep =
+      k === 'keep' && db.state.photos.some((p) => ids.includes(p.id) && p.flag !== 1)
     db.update(ids, k === 'keep' ? { flag: 1 } : { queue: k === 'add' })
+    if (changedKeep) usageMark('rate')
     this.multi()
     toast(k === 'add' ? '已加入 ' + ids.length + ' 张到导出队列' : k === 'remove' ? '已移出 ' + ids.length + ' 张' : '已留旗 ' + ids.length + ' 张')
   },

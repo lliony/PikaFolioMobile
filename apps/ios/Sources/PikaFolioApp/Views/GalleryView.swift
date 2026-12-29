@@ -341,7 +341,7 @@ public struct GalleryView: View {
             Button("快传") { enqueue() }
             Menu("评分") {
                 ForEach(0...5,id: \.self) { score in
-                    Button("\(score) 星") { for id in store.selectedBatchIds { store.setRating(score,for: id) } }
+                    Button("\(score) 星") { store.batchSetRating(score) }
                 }
             }
             Menu("打标") {

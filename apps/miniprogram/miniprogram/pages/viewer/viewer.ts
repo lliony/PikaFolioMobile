@@ -4,11 +4,13 @@ import { brandData } from '../../core/brands'
 import { crops, params, Photo } from '../../core/types'
 import { shareImage } from '../../services/media'
 import { load, node } from '../../services/canvas'
+import { usageMark } from '../../services/usage'
 let timer: number | undefined,
   last = 0,
   held = false,
   moved = false,
-  pinched = false
+  pinched = false,
+  viewed = false
 let gesture:
   { x: number; y: number; span: number; zoom: number; panX: number; panY: number } | undefined
 function points(e: Tap) {
@@ -73,6 +75,7 @@ Page({
     labels: ['留旗', '弃旗', '顺转', '裁切', '对比', '参数'],
   },
   onLoad(q) {
+    viewed = false
     this.select(
       Math.max(
         0,
@@ -84,11 +87,16 @@ Page({
     this.setData({ theme: theme() })
   },
   onReady() {
+    if (!viewed && this.data.p.path) {
+      viewed = true
+      usageMark('view')
+    }
     this.histogram()
   },
   onUnload() {
     cancelTap()
     gesture = undefined
+    viewed = false
   },
   select(index: number) {
     cancelTap()
@@ -147,15 +155,26 @@ Page({
   },
   rate(e: Tap) {
     const n = +ds(e).n
-    this.change({ stars: this.data.p.stars === n ? 0 : n })
+    const next = this.data.p.stars === n ? 0 : n
+    if (next === this.data.p.stars) return
+    this.change({ stars: next })
+    usageMark('rate')
   },
   tool(e: Tap) {
     const { p, cut, compare, showInfo } = this.data
     switch (ds(e).k) {
-      case 'flag':
-        return this.change({ flag: p.flag === 1 ? 0 : 1 })
-      case 'reject':
-        return this.change({ flag: p.flag === -1 ? 0 : -1 })
+      case 'flag': {
+        const next = p.flag === 1 ? 0 : 1
+        this.change({ flag: next })
+        usageMark('rate')
+        return
+      }
+      case 'reject': {
+        const next = p.flag === -1 ? 0 : -1
+        this.change({ flag: next })
+        usageMark('rate')
+        return
+      }
       case 'rotate':
         return this.change(rotate(p))
       case 'crop':
@@ -169,7 +188,17 @@ Page({
     }
   },
   ratio(e: Tap) {
-    this.change(crop(this.data.p, +ds(e).i))
+    const prev = this.data.p.crop
+    const next = crop(this.data.p, +ds(e).i)
+    this.change(next)
+    if (
+      prev.x !== next.crop.x ||
+      prev.y !== next.crop.y ||
+      prev.w !== next.crop.w ||
+      prev.h !== next.crop.h
+    ) {
+      usageMark('crop')
+    }
   },
   tap() {
     if (held || moved) {

@@ -123,7 +123,9 @@ fun GalleryScreen(
     }
     if (dialog == "评分") StudioSheet({ dialog = "" }) {
         Rail { (0..5).forEach { n -> Capsule("$n 星") {
+            val changed = chosenPhotos.any { it.rating != n }
             chosenPhotos.forEach { update(it.copy(rating = n)) }
+            if (changed) state.markUsageFeature(uniffi.pika_core.UsageFeature.RATE)
             dialog = ""
         } } }
     }
@@ -294,6 +296,7 @@ fun GalleryScreen(
                 listOf("留旗","加入导出","移出导出").forEachIndexed { i, label ->
                     Capsule("$label · ${selected.size}") {
                         val targets = photos.filter { it.uri in selected }
+                        val flagChanged = i == 0 && targets.any { it.flag != 1 }
                         targets.forEach {
                             update(when (i) {
                                 0 -> it.copy(flag = 1)
@@ -301,6 +304,7 @@ fun GalleryScreen(
                                 else -> it.copy(queued = false)
                             })
                         }
+                        if (flagChanged) state.markUsageFeature(uniffi.pika_core.UsageFeature.RATE)
                         state.notice = when (i) {
                             0 -> "已留旗 ${targets.size} 张"
                             1 -> "已加入 ${targets.count { it.kind != "video" }} 张到导出队列"

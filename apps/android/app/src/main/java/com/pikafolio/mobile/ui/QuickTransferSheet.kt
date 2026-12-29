@@ -100,6 +100,7 @@ fun QuickTransferSheet(state: StudioState, dismiss: () -> Unit) {
             state.filter = 0
             state.refreshTags(db, emptySet())
             state.keyword = ""; state.camera = ""; state.lens = ""; state.kind = "all"
+            if (files.size - failed > 0) state.markUsageFeature(UsageFeature.TRANSFER)
             message = "已入收件箱 ${files.size-failed} 张 · 失败 $failed 张"
             if (failed > 0) tab = 3
         }
@@ -117,6 +118,7 @@ fun QuickTransferSheet(state: StudioState, dismiss: () -> Unit) {
                     state.failedUploads.remove(p.uri)
                 } else { failed++; state.failedUploads[p.uri] = p }
             }
+            if (photos.size - failed > 0) state.markUsageFeature(UsageFeature.TRANSFER)
             message = "已发送 ${photos.size-failed} 项 · 失败 $failed 项"
             if (failed > 0) tab = 3
         }

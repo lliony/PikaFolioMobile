@@ -3,6 +3,12 @@ import { used, MiB, libraryLimit } from '../../core/deviceBodies'
 import { open, db, queue, inset, theme, toast } from '../../services/store'
 import { diagnostics } from '../../core/diagnostics'
 import { fs, local } from '../../services/media'
+import { usageConfigure, usageDelete, usageStatus } from '../../services/usage'
+let usageTimer: number | undefined
+function clearUsageTimer() {
+  if (usageTimer !== undefined) clearTimeout(usageTimer)
+  usageTimer = undefined
+}
 Page({
   data: {
     ...inset(),
@@ -13,9 +19,12 @@ Page({
     custom: 0,
     percent: 0,
     space: '0.00',
+    usage: usageStatus(),
+    usageDeleted: false,
   },
   onShow() {
     this.setData({ theme: theme(), count: db.state.photos.length, queued: queue().length })
+    this.syncUsage()
     try {
       const rows = inventory(),
         custom = rows.filter((b) => b.isCustom).length
@@ -28,6 +37,47 @@ Page({
     } catch {
       toast('设备索引异常，已保留原文件')
     }
+  },
+  onHide() {
+    clearUsageTimer()
+  },
+  onUnload() {
+    clearUsageTimer()
+  },
+  syncUsage() {
+    clearUsageTimer()
+    const prev = this.data.usage
+    const next = usageStatus()
+    const deleted = prev.deleting && !next.deleting ? true : this.data.usageDeleted
+    this.setData({ usage: next, usageDeleted: deleted })
+    if (next.revoking || next.deleting) {
+      usageTimer = setTimeout(() => this.syncUsage(), 1800) as unknown as number
+    }
+  },
+  toggleUsageBasic(e: WechatMiniprogram.CustomEvent<{ value: boolean }>) {
+    const basic = !!e.detail.value
+    const next = usageConfigure(basic, basic && this.data.usage.features)
+    this.setData({ usage: next, usageDeleted: false })
+    this.syncUsage()
+  },
+  toggleUsageFeatures(e: WechatMiniprogram.CustomEvent<{ value: boolean }>) {
+    if (!this.data.usage.basic) return
+    const next = usageConfigure(true, !!e.detail.value)
+    this.setData({ usage: next, usageDeleted: false })
+    this.syncUsage()
+  },
+  deleteUsage() {
+    wx.showModal({
+      title: '删除已上报数据？',
+      content: '将关闭使用统计，撤销上报授权并请求服务器删除本设备已上报的统计记录。',
+      confirmText: '删除',
+      success: (r) => {
+        if (!r.confirm) return
+        const next = usageDelete()
+        this.setData({ usage: next, usageDeleted: false })
+        this.syncUsage()
+      },
+    })
   },
   toggle() {
     db.state.dark = !db.state.dark
