@@ -61,8 +61,18 @@ public struct MainTabView: View {
             }
         }
         .environment(devices)
-        .task { await devices.reload() }
-        .onChange(of: phase) { _, value in if value != .active { store.flushDraft() } }
+        .task {
+            store.markUsageReady()
+            await devices.reload()
+        }
+        .onChange(of: phase) { _, value in
+            if value == .active {
+                store.markUsageActive()
+            } else {
+                store.flushDraft()
+                store.flushUsage()
+            }
+        }
         .alert("画册操作失败", isPresented: Binding(get: { store.issue != nil }, set: { _ in store.issue = nil })) {
             Button("关闭") { store.issue = nil }
         } message: { Text(store.issue ?? "") }

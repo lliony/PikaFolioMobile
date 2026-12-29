@@ -54,7 +54,16 @@ fun rememberPhoto(photo: Photo): State<Result<Bitmap>?> {
 }
 
 @Composable
-fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select: (Photo) -> Unit, close: () -> Unit) {
+fun ViewerScreen(
+    p: Photo,
+    photos: List<Photo>,
+    update: (Photo) -> Unit,
+    select: (Photo) -> Unit,
+    close: () -> Unit,
+    onView: () -> Unit = {},
+    onRate: () -> Unit = {},
+    onCrop: () -> Unit = {},
+) {
     BackHandler(onBack = close)
     val c = Pika.current
     var immersive by remember { mutableStateOf(false) }
@@ -62,9 +71,16 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select:
     var compare by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(true) }
     var cropping by remember { mutableStateOf(false) }
-    if (cropping) CropSheet(p,update) { cropping = false }
+    var recordedView by remember { mutableStateOf(false) }
+    if (cropping) CropSheet(p, update, onCropChanged = onCrop) { cropping = false }
     val result = if (p.kind != "video") rememberPhoto(p).value else null
     val bitmap = result?.getOrNull()
+    LaunchedEffect(bitmap) {
+        if (bitmap != null && !recordedView) {
+            recordedView = true
+            onView()
+        }
+    }
     val current = photos.indexOf(p)
     val strip = rememberLazyListState()
     LaunchedEffect(current) { strip.scrollToItem(current.coerceAtLeast(0)) }
@@ -193,7 +209,10 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select:
             ) {
                 (1..5).forEach { rating ->
                     Icon(if (rating <= p.rating) Icons.Outlined.Star else Icons.Outlined.StarBorder, "$rating 星",
-                        Modifier.clip(CircleShape).clickable { update(p.copy(rating = if (rating == p.rating) 0 else rating)) }.padding(3.dp).size(16.dp), c.accent)
+                        Modifier.clip(CircleShape).clickable {
+                            update(p.copy(rating = if (rating == p.rating) 0 else rating))
+                            onRate()
+                        }.padding(3.dp).size(16.dp), c.accent)
                 }
             }
             val icons = listOf(Icons.Outlined.Flag, Icons.Outlined.Close, Icons.AutoMirrored.Outlined.RotateRight,
@@ -207,7 +226,10 @@ fun ViewerScreen(p: Photo, photos: List<Photo>, update: (Photo) -> Unit, select:
                         .border(1.dp, if (active) tint else c.elevated, CircleShape)
                         .clickable {
                             when (i) {
-                                0,1 -> update(p.copy(flag = if (active) 0 else if (i == 0) 1 else -1))
+                                0,1 -> {
+                                    update(p.copy(flag = if (active) 0 else if (i == 0) 1 else -1))
+                                    onRate()
+                                }
                                 2 -> update(p.rotated())
                                 3 -> cropping = true
                                 4 -> compare = !compare

@@ -3,6 +3,7 @@ import { QuickTransfer, FileItem, batch } from '../../core/quickTransfer'
 import { http, importPhoto, read } from '../../services/media'
 import { output } from '../../services/canvas'
 import { Photo, defaults, full, Delivery } from '../../core/types'
+import { usageMark } from '../../services/usage'
 let session = 0
 let client: QuickTransfer | undefined
 const modes: Delivery[] = ['original', 'rendered', 'preview']
@@ -176,6 +177,7 @@ Page({
         },
       )
       if (peer !== client) return
+      if (done - failed.length > 0) usageMark('transfer')
       this.setData({
         [send ? 'outgoing' : 'incoming']: failed,
         state: failed.length

@@ -69,6 +69,7 @@ struct StudioOutput: View {
     @State private var failures: [String:String] = [:]
     @State private var active: ExportToken?
     @State private var cancelled = false
+    @State private var recordedOutput = false
     @State private var operation: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
 
@@ -208,6 +209,26 @@ struct StudioOutput: View {
                 }
                 completed.insert(job.id)
                 failures.removeValue(forKey: job.id)
+                if !recordedOutput {
+                    recordedOutput = true
+                    if let layout = job.layout {
+                        let layoutId: String
+                        switch layout {
+                        case .grid: layoutId = "grid"
+                        case .horizontal, .vertical: layoutId = "strip"
+                        case .auto: layoutId = "auto"
+                        case .masonry: layoutId = "masonry"
+                        case .freeform: layoutId = "freeform"
+                        case .magazine: layoutId = "magazine"
+                        case .backdropStrip: layoutId = "backdrop-strip"
+                        }
+                        store.markUsageFeature(.collage, category: layoutId)
+                    } else {
+                        let frames = Set(jobs.map(\.border.type.rawValue))
+                        let frameId = frames.count == 1 ? frames.first : "mixed"
+                        store.markUsageFeature(.export, category: frameId)
+                    }
+                }
             } catch { failures[job.id] = cancelled ? "已停止" : error.localizedDescription }
         }
     }

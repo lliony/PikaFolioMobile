@@ -18,13 +18,18 @@ import kotlinx.coroutines.*
 import uniffi.pika_core.OrderBy
 
 @Composable
-fun CropSheet(photo: Photo, update: (Photo) -> Unit, close: () -> Unit) {
+fun CropSheet(photo: Photo, update: (Photo) -> Unit, onCropChanged: () -> Unit = {}, close: () -> Unit) {
     StudioSheet(close) {
         Text("居中裁切", style = MaterialTheme.typography.titleLarge)
         cropRatios.entries.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { (label,ratio) ->
-                    Capsule(label, selected = label == photo.cropLabel()) { update(photo.cropped(ratio)); close() }
+                    Capsule(label, selected = label == photo.cropLabel()) {
+                        val next = photo.cropped(ratio)
+                        update(next)
+                        if (next.crop != photo.crop) onCropChanged()
+                        close()
+                    }
                 }
             }
         }
@@ -136,6 +141,17 @@ fun SettingsScreen(state: StudioState, dark: Boolean, theme: () -> Unit) {
     val scope = rememberCoroutineScope()
     var feedback by remember { mutableStateOf("") }
     var license by remember { mutableStateOf("") }
+    var confirmDeleteUsage by remember { mutableStateOf(false) }
+    var usageDeleted by remember { mutableStateOf(false) }
+    val usage = state.usageStatus
+    LaunchedEffect(usage?.revoking, usage?.deleting) {
+        while (state.usageStatus?.revoking == true || state.usageStatus?.deleting == true) {
+            val wasDeleting = state.usageStatus?.deleting == true
+            delay(1800)
+            val next = state.refreshUsage()
+            if (wasDeleting && next?.deleting == false) usageDeleted = true
+        }
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("设置", style = PikaTypography.displaySmall, color = Pika.current.text)
@@ -145,6 +161,60 @@ fun SettingsScreen(state: StudioState, dark: Boolean, theme: () -> Unit) {
             Switch(dark,{ theme() })
         }
         DeviceCard(state)
+        if (usage != null && usage.available) {
+            HorizontalDivider(color = Pika.current.elevated)
+            Text("使用统计", style = MaterialTheme.typography.titleMedium, color = Pika.current.text)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("基础使用统计", color = Pika.current.text)
+                    Text("仅记录启动、前台活跃、版本与匿名设备型号/系统版本，不含照片、路径或个人信息", fontSize = 12.sp, color = Pika.current.secondary)
+                }
+                Switch(
+                    checked = usage.basic,
+                    enabled = !usage.deleting,
+                    onCheckedChange = { enabled ->
+                        usageDeleted = false
+                        state.configureUsage(enabled, enabled && usage.features)
+                    }
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("功能使用统计", color = Pika.current.text)
+                    Text("仅统计看图、评分、裁切、调色、导出、拼图与快传的每日汇总次数", fontSize = 12.sp, color = Pika.current.secondary)
+                }
+                Switch(
+                    checked = usage.features,
+                    enabled = usage.basic && !usage.deleting,
+                    onCheckedChange = { enabled ->
+                        usageDeleted = false
+                        state.configureUsage(usage.basic, enabled)
+                    }
+                )
+            }
+            Text("默认关闭，免登录使用，可随时关闭撤回授权或删除已上报数据。", fontSize = 12.sp, color = Pika.current.secondary)
+            when {
+                usage.deleting -> Text("正在提交删除请求…", fontSize = 12.sp, color = Pika.current.secondary)
+                usage.revoking && !usage.basic -> Text("正在撤回上报授权…", fontSize = 12.sp, color = Pika.current.secondary)
+                usageDeleted -> Text("已删除已上报统计数据", fontSize = 12.sp, color = Pika.current.keep)
+            }
+            if (usage.canDelete) {
+                Capsule("删除已上报数据") { if (!usage.deleting) confirmDeleteUsage = true }
+            }
+            if (confirmDeleteUsage) AlertDialog(
+                onDismissRequest = { confirmDeleteUsage = false },
+                title = { Text("删除已上报数据？") },
+                text = { Text("将关闭使用统计，撤销上报授权并请求服务器删除本设备已上报的统计记录。") },
+                dismissButton = { TextButton({ confirmDeleteUsage = false }) { Text("取消") } },
+                confirmButton = {
+                    TextButton({
+                        confirmDeleteUsage = false
+                        usageDeleted = false
+                        state.deleteUsage()
+                    }) { Text("删除") }
+                }
+            )
+        }
         var summary by remember { mutableStateOf("") }
         Capsule("运行诊断与日志", selected = summary.isNotEmpty()) {
             summary = if (summary.isNotEmpty()) "" else runCatching { state.catalog?.diagnosticSummary() }.getOrNull() ?: "图库暂不可用"

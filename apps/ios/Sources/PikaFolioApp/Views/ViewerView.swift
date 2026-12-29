@@ -12,6 +12,7 @@ public struct ViewerView: View {
     @State private var immersive = false
     @GestureState private var original = false
     @State private var playing = false
+    @State private var recordedView = false
     let onClose: () -> Void
 
     public init(store: PikaStore, initialAssetId: String, onClose: @escaping () -> Void) {
@@ -89,7 +90,12 @@ public struct ViewerView: View {
                         PhotoArtPlaceholder(asset: other)
                     }
                 } else {
-                    FocusPreview(asset: asset, zoomed: $isZoomed)
+                    FocusPreview(asset: asset, zoomed: $isZoomed) {
+                        if !recordedView {
+                            recordedView = true
+                            store.markUsageFeature(.view)
+                        }
+                    }
                         .id("\(asset.id)-\(asset.rotationDeg)-\(asset.crop)")
                 }
 
@@ -264,6 +270,7 @@ private struct MovieStage: View {
 private struct FocusPreview: View {
     let asset: PhotoAsset
     @Binding var zoomed: Bool
+    var onLoaded: (() -> Void)? = nil
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var pixels = CGSize.zero
@@ -294,7 +301,10 @@ private struct FocusPreview: View {
             border: BorderSpec(type: .none, marginMm: 0, showCaption: false, showWatermark: false),
             layout: nil
         )
-        return NativePreview(job: job, edge: 0, loaded: { pixels = $0 })
+        return NativePreview(job: job, edge: 0, loaded: {
+            pixels = $0
+            onLoaded?()
+        })
             .frame(width: size.width, height: size.height)
             .scaleEffect(scale)
             .offset(pan)

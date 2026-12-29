@@ -237,6 +237,8 @@ pub use library::*;
 pub use studio::*;
 mod quick;
 pub use quick::*;
+mod usage;
+pub use usage::*;
 
 // 仅保留固定类别，不让原始错误、路径或凭据进入诊断缓存。
 static RECENT_ERRORS: std::sync::Mutex<std::collections::VecDeque<&'static str>> =

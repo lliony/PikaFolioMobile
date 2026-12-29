@@ -35,6 +35,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 
 import uniffi.pika_core.CatalogHandle
 import uniffi.pika_core.Album
+import uniffi.pika_core.UsageFeature
+import uniffi.pika_core.UsageHandle
+import uniffi.pika_core.UsagePlatform
+import uniffi.pika_core.UsageStatus
+
+internal fun anonymousDeviceModel(
+    manufacturer: String? = android.os.Build.MANUFACTURER,
+    model: String? = android.os.Build.MODEL,
+): String? {
+    val mfg = manufacturer.orEmpty().trim()
+    val mdl = model.orEmpty().trim()
+    if (mdl.isEmpty()) return mfg.ifEmpty { null }
+    if (mfg.isEmpty()) return mdl
+    return if (mdl.startsWith(mfg, ignoreCase = true)) mdl else "$mfg $mdl"
+}
+
+internal fun anonymousOsVersion(release: String? = android.os.Build.VERSION.RELEASE): String? {
+    val ver = release.orEmpty().trim()
+    return if (ver.isEmpty()) null else "Android $ver"
+}
 
 class StudioState : ViewModel() {
     var deviceFocus by mutableStateOf<String?>(null)
@@ -42,6 +62,10 @@ class StudioState : ViewModel() {
     var multiSelect by mutableStateOf(false)
     var notice by mutableStateOf("")
     var catalog by mutableStateOf<CatalogHandle?>(null)
+    var usage by mutableStateOf<UsageHandle?>(null)
+    var usageStatus by mutableStateOf<UsageStatus?>(null)
+    var usageEpoch by mutableIntStateOf(0)
+    private val toneMarked = mutableSetOf<String>()
     var tags by mutableStateOf(emptyList<Album>())
     var tagIds by mutableStateOf(emptySet<Long>())
     var tagged by mutableStateOf(emptySet<String>())
@@ -81,7 +105,69 @@ class StudioState : ViewModel() {
         items.forEach { sendQueue[it.uri] = it }
         sheet = true
     }
-    override fun onCleared() { client?.close(); catalog?.close() }
+    override fun onCleared() {
+        usage?.close()
+        client?.close()
+        catalog?.close()
+    }
+
+    private fun applyUsage(next: UsageStatus) {
+        if (usageStatus?.basic != next.basic || usageStatus?.features != next.features) {
+            usageEpoch++
+            toneMarked.clear()
+        }
+        usageStatus = next
+    }
+
+    fun refreshUsage(): UsageStatus? {
+        val handle = usage ?: return null
+        return runCatching { handle.status() }.onSuccess(::applyUsage).getOrNull()
+    }
+
+    fun configureUsage(basic: Boolean, features: Boolean) {
+        val handle = usage ?: return
+        runCatching { handle.configure(basic, features) }
+            .onSuccess(::applyUsage)
+            .onFailure { error = "无法更新统计设置，请稍后重试" }
+    }
+
+    fun deleteUsage() {
+        val handle = usage ?: return
+        runCatching { handle.requestDelete() }
+            .onSuccess(::applyUsage)
+            .onFailure { error = "无法提交删除请求，请稍后重试" }
+    }
+
+    fun markUsageReady() {
+        val handle = usage ?: return
+        runCatching { handle.markReady() }.onSuccess(::applyUsage)
+    }
+
+    fun markUsageActive() {
+        val handle = usage ?: return
+        runCatching { handle.markActive() }.onSuccess(::applyUsage)
+    }
+
+    fun flushUsage() {
+        runCatching { usage?.flush() }
+    }
+
+    fun markUsageFeature(feature: UsageFeature, category: String? = null) {
+        val handle = usage ?: return
+        if (usageStatus?.features != true) return
+        runCatching { handle.markFeature(feature, category) }.onSuccess(::applyUsage)
+    }
+
+    fun markToneUsed(key: String) {
+        if (usageStatus?.features != true) return
+        val token = "$usageEpoch:$key"
+        if (toneMarked.add(token)) markUsageFeature(UsageFeature.TONE)
+    }
+
+    fun resetToneUsageSession(key: String? = null) {
+        if (key == null) toneMarked.clear()
+        else toneMarked.remove("$usageEpoch:$key")
+    }
 
     fun select(id: Long?) {
         val db = catalog ?: return
@@ -171,7 +257,11 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
     }
     LifecycleResumeEffect(Unit) {
         refresh++
-        onPauseOrDispose { state.saveDraft() }
+        state.markUsageActive()
+        onPauseOrDispose {
+            state.saveDraft()
+            state.flushUsage()
+        }
     }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -207,6 +297,20 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
                 state.refreshTags(db)
                 state.presets = db.listPresets()
                 state.select(db.preference("album")?.toLongOrNull())
+                if (state.usage == null) {
+                    val tracker = withContext(Dispatchers.IO) {
+                        runCatching {
+                            UsageHandle(
+                                context.filesDir.resolve("usage.json").path,
+                                UsagePlatform.ANDROID,
+                                anonymousDeviceModel(),
+                                anonymousOsVersion(),
+                            )
+                        }.getOrNull()
+                    }
+                    state.usage = tracker
+                    state.markUsageReady()
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { state.error = "目录不可用，编辑暂存于内存" }
         }
@@ -257,7 +361,16 @@ fun MainScreen(dark: Boolean, state: StudioState, toggleTheme: () -> Unit) {
     if (state.sheet) QuickTransferSheet(state) { state.sheet = false }
     val current = photos.firstOrNull { it.uri == viewing }
     if (current != null) {
-        ViewerScreen(current, photos, update, { viewing = it.uri }, { viewing = null })
+        ViewerScreen(
+            current,
+            photos,
+            update,
+            { viewing = it.uri },
+            { viewing = null },
+            onView = { state.markUsageFeature(UsageFeature.VIEW) },
+            onRate = { state.markUsageFeature(UsageFeature.RATE) },
+            onCrop = { state.markUsageFeature(UsageFeature.CROP) },
+        )
         return
     }
     val c = Pika.current

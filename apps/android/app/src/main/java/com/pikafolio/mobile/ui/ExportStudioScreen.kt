@@ -79,6 +79,13 @@ fun ExportStudioScreen(
     fun change(value: Mat) {
         if (local) overrides[photo.uri] = value else global.value = value
     }
+    DisposableEffect(Unit) { onDispose { state.resetToneUsageSession() } }
+    val toneSessionKey = if (local) photo.uri else "global"
+    fun changeTone(value: Mat) {
+        change(value)
+        if (value.hasColor) state.markToneUsed(toneSessionKey)
+        else state.resetToneUsageSession(toneSessionKey)
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var importError by remember { mutableStateOf<String?>(null) }
@@ -146,7 +153,7 @@ fun ExportStudioScreen(
                     } finally { temp.delete() }
                 }
                 luts = withContext(Dispatchers.IO) { listLuts(context.lutsDir()) }
-                change(mat.copy(lutPath = imported.path, lutStrength = 100f))
+                changeTone(mat.copy(lutPath = imported.path, lutStrength = 100f))
                 state.notice = "已导入滤镜：${imported.name}"
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { lutError = e.message ?: "请选择有效的 3D .cube 滤镜文件" }
@@ -249,7 +256,7 @@ fun ExportStudioScreen(
                 Capsule("旋转") { update(photo.rotated()) }
                 var cropping by remember { mutableStateOf(false) }
                 Capsule("裁切 · " + photo.cropLabel()) { cropping = true }
-                if (cropping) CropSheet(photo,update) { cropping = false }
+                if (cropping) CropSheet(photo, update, onCropChanged = { state.markUsageFeature(UsageFeature.CROP) }) { cropping = false }
                 Capsule(if (local) "单图覆写" else "全局生效", selected = local) {
                     if (local) overrides.remove(photo.uri) else overrides[photo.uri] = mat
                 }
@@ -291,7 +298,7 @@ fun ExportStudioScreen(
                         mat = mat,
                         luts = luts,
                         error = lutError,
-                        onChange = ::change,
+                        onChange = ::changeTone,
                         onImport = { lutPicker.launch(arrayOf("*/*")) },
                         onDelete = { item ->
                             scope.launch {
@@ -402,7 +409,15 @@ fun ExportStudioScreen(
     }
     if (output) {
         if (collage && countIssue(kind,queue.size) != null) StudioSheet({ output = false }) { Text(countIssue(kind,queue.size).orEmpty()) }
-        else OutputSheet(draft,queue,layers,kind.takeIf { collage }, { overrides[it.uri] ?: global.value }, { output = false; tab = 2 }) { output = false }
+        else OutputSheet(
+            draft,
+            queue,
+            layers,
+            kind.takeIf { collage },
+            { overrides[it.uri] ?: global.value },
+            { output = false; tab = 2 },
+            { feature, category -> state.markUsageFeature(feature, category) }
+        ) { output = false }
     }
 }
 
@@ -585,8 +600,44 @@ fun StudioSheet(dismiss: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+private fun frameCategory(kind: FrameKind): String = when (kind) {
+    FrameKind.NONE -> "none"
+    FrameKind.SOLID -> "solid"
+    FrameKind.BRAND -> "brand"
+    FrameKind.POLAROID -> "polaroid"
+    FrameKind.FILM -> "film"
+    FrameKind.POSTER -> "poster"
+    FrameKind.FLOATING -> "floating"
+    FrameKind.TORN -> "torn"
+    FrameKind.FILM_SCAN -> "film-scan"
+    FrameKind.TRAVEL -> "travel"
+    FrameKind.JOURNEY -> "journey"
+    FrameKind.CAMERA_FLIP -> "camera-flip"
+    FrameKind.FUJI_RECIPE -> "fuji-recipe"
+    FrameKind.POPOUT -> "popout"
+}
+
+private fun layoutCategory(kind: CollageKind): String = when (kind) {
+    CollageKind.GRID -> "grid"
+    CollageKind.HORIZONTAL, CollageKind.VERTICAL -> "strip"
+    CollageKind.AUTO -> "auto"
+    CollageKind.MASONRY -> "masonry"
+    CollageKind.FREEFORM -> "freeform"
+    CollageKind.MAGAZINE -> "magazine"
+    CollageKind.BACKDROP_STRIP -> "backdrop-strip"
+}
+
 @Composable
-private fun OutputSheet(draft: StudioDraft, queue: List<Photo>, layers: List<Layer>?, layout: CollageKind?, mat: (Photo) -> Mat, editWatermark: () -> Unit, dismiss: () -> Unit) {
+private fun OutputSheet(
+    draft: StudioDraft,
+    queue: List<Photo>,
+    layers: List<Layer>?,
+    layout: CollageKind?,
+    mat: (Photo) -> Mat,
+    editWatermark: () -> Unit,
+    onExported: (UsageFeature, String) -> Unit,
+    dismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var edge by draft.edge
@@ -616,6 +667,7 @@ private fun OutputSheet(draft: StudioDraft, queue: List<Photo>, layers: List<Lay
     val done = completed.size
     var token by remember { mutableStateOf<ExportToken?>(null) }
     var cancelled by remember { mutableStateOf(false) }
+    var recordedOutput by remember { mutableStateOf(false) }
     var template by draft.template
     var status by remember { mutableStateOf("") }
     StudioSheet({ if (!running) dismiss() }) {
@@ -705,6 +757,15 @@ private fun OutputSheet(draft: StudioDraft, queue: List<Photo>, layers: List<Lay
                                 retained?.let { shared[p.uri] = it }
                                 completed[p.uri] = true
                                 failures.remove(p.uri)
+                                if (!recordedOutput) {
+                                    recordedOutput = true
+                                    if (layout != null) {
+                                        onExported(UsageFeature.COLLAGE, layoutCategory(layout))
+                                    } else {
+                                        val frames = queue.map { frameCategory(mat(it).kind) }.toSet()
+                                        onExported(UsageFeature.EXPORT, if (frames.size == 1) frames.first() else "mixed")
+                                    }
+                                }
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) { failures[p.uri] = p.name + " · " + (e.message ?: "保存失败") }
                         }

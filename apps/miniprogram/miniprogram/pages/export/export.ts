@@ -33,6 +33,7 @@ import { rotate, crop } from '../../core/geometry'
 import { swap, Layer } from '../../core/collage'
 import { filename } from '../../core/naming'
 import { studioDefaults, Placement } from '../../core/catalog'
+import { usageMark, usageMarkTone, usageResetToneSession } from '../../services/usage'
 let repaint: Awaited<ReturnType<typeof draw>>
 function canvasPoint(point: WechatMiniprogram.TouchCanvasDetail | WechatMiniprogram.TouchDetail) {
   return 'x' in point ? point : { x: point.clientX, y: point.clientY }
@@ -42,7 +43,21 @@ let shared = ''
 type Job = { scene: Scene; name: string; status: string; path?: string }
 let revision = 0,
   paused = false,
+  outputRecorded = false,
   jobs: Job[] = []
+function hasColorChanges(c: ColorAdjust): boolean {
+  return (
+    !!c.lutId ||
+    Math.abs(c.exposure) > 1e-4 ||
+    Math.abs(c.contrast) > 1e-4 ||
+    Math.abs(c.highlights) > 1e-4 ||
+    Math.abs(c.shadows) > 1e-4 ||
+    Math.abs(c.temp) > 1e-4 ||
+    Math.abs(c.tint) > 1e-4 ||
+    Math.abs(c.vibrance) > 1e-4 ||
+    Math.abs(c.saturation) > 1e-4
+  )
+}
 const borderGroups = ['全部', '经典', '胶片', '创意', '设备'] as const
 const colorParams = [
   { key: 'exposure', label: '曝光', min: -20, max: 20, ev: true },
@@ -217,12 +232,15 @@ Page({
   },
   onHide() {
     this.dragEnd()
+    usageResetToneSession()
   },
   onUnload() {
     drag = undefined
     repaint = undefined
     this.clearShare()
     paused = true
+    outputRecorded = false
+    usageResetToneSession()
     revision++
     jobs = []
   },
@@ -281,6 +299,10 @@ Page({
     const color: ColorAdjust = { ...defaultColor, ...(this.data.t.color || {}), lutId: id }
     if (id && !color.lutStrength) color.lutStrength = 100
     this.edit({ color })
+    if (hasColorChanges(color)) {
+      const key = this.data.override ? this.data.list[this.data.index]?.id || 'single' : 'global'
+      usageMarkTone(key)
+    }
   },
   importLut() {
     wx.chooseMessageFile({
@@ -300,6 +322,10 @@ Page({
             lutStrength: 100,
           }
           this.edit({ color })
+          const key = this.data.override
+            ? this.data.list[this.data.index]?.id || 'single'
+            : 'global'
+          usageMarkTone(key)
           toast('已导入滤镜：' + entry.name)
         } catch (err) {
           toast((err as Error)?.message || '滤镜导入失败，请检查 .cube 文件')
@@ -318,6 +344,8 @@ Page({
   },
   resetColor() {
     this.edit({ color: { ...defaultColor } })
+    const key = this.data.override ? this.data.list[this.data.index]?.id || 'single' : 'global'
+    usageResetToneSession(key)
     toast('已重置调色')
   },
   pickColorParam(e: Tap) {
@@ -343,6 +371,10 @@ Page({
       ;(cur as unknown as Record<string, number>)[pMeta.key] = pMeta.ev ? val / 10 : val
     }
     this.edit({ color: cur })
+    if (hasColorChanges(cur)) {
+      const key = this.data.override ? this.data.list[this.data.index]?.id || 'single' : 'global'
+      usageMarkTone(key)
+    }
   },
   selectBody(e: Input) {
     this.edit({ deviceView: this.data.bodyNames[+e.detail.value] })
@@ -480,16 +512,25 @@ Page({
   transform(e: Input) {
     const { list, index } = this.data,
       p = this.data.mode ? this.scene().photos[index] : list[index]
-    const updated = e.currentTarget.dataset.k === 'rotate' ? rotate(p) : crop(p, +e.detail.value)
+    const isRotate = e.currentTarget.dataset.k === 'rotate'
+    const updated = isRotate ? rotate(p) : crop(p, +e.detail.value)
+    const cropChanged =
+      !isRotate &&
+      (p.crop.x !== updated.crop.x ||
+        p.crop.y !== updated.crop.y ||
+        p.crop.w !== updated.crop.w ||
+        p.crop.h !== updated.crop.h)
     if (this.data.mode) {
       const { turn, crop, ratio } = updated
       this.setData({ placements: { ...this.data.placements, [p.id]: { turn, crop, ratio } } })
       this.persist()
+      if (cropChanged) usageMark('crop')
       return this.preview()
     }
     db.update([p.id], updated)
     list[index] = updated
     this.setData({ list })
+    if (cropChanged) usageMark('crop')
     this.preview()
   },
   setting(e: Tap) {
@@ -582,6 +623,7 @@ Page({
       k = ds(e).k
     if (!list.length) return toast('请先选择照片')
     if (k === 'start') {
+      outputRecorded = false
       const scenes: Scene[] = mode
         ? [this.scene()]
         : list.map((p) => ({ photos: [p], style: p.override || db.state.style }))
@@ -607,6 +649,16 @@ Page({
           )
           job.path = path
           job.status = '完成'
+          if (!outputRecorded) {
+            outputRecorded = true
+            if (mode) {
+              usageMark('collage', this.data.kind)
+            } else {
+              const uniqueFrames = new Set(jobs.map((j) => j.scene.style.frame))
+              const category = uniqueFrames.size === 1 ? [...uniqueFrames][0] : 'mixed'
+              usageMark('export', category)
+            }
+          }
         } catch {
           job.status = '失败'
         }

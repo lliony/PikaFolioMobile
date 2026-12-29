@@ -317,6 +317,9 @@ public struct ExportStudioView: View {
         .onChange(of: photo.id, initial: true) { _, id in
             store.exportScope = store.singleOverrides[id] == nil ? .global : .single
         }
+        .onDisappear {
+            store.resetToneUsageSession()
+        }
         .fileImporter(isPresented: $importingMark, allowedContentTypes: [.png]) { result in
             guard case let .success(url) = result else { return }
             let access = url.startAccessingSecurityScopedResource()
@@ -544,6 +547,7 @@ public struct ExportStudioView: View {
                                 $0.lutPath = item.path
                                 if $0.lutStrength == nil { $0.lutStrength = 100 }
                             }
+                            store.markToneUsed(for: store.exportScope == .single ? photo.id : "global")
                         }
                     }
                     chip("+ 导入 .cube", false, p) { importingLut = true }
@@ -559,6 +563,7 @@ public struct ExportStudioView: View {
                     if spec.hasColorAdjust {
                         chip("重置调色", false, p) {
                             store.updateBorderSpec(for: photo.id) { $0.resetColorAdjust() }
+                            store.resetToneUsageSession(for: store.exportScope == .single ? photo.id : "global")
                         }
                     }
                 }
@@ -571,7 +576,10 @@ public struct ExportStudioView: View {
                     Text("滤镜强度").font(.system(size: 11.5)).foregroundStyle(p.textSub)
                     Slider(value: Binding(
                         get: { spec.lutStrength ?? 100 },
-                        set: { v in store.updateBorderSpec(for: photo.id) { $0.lutStrength = v.rounded() } }
+                        set: { v in
+                            store.updateBorderSpec(for: photo.id) { $0.lutStrength = v.rounded() }
+                            store.markToneUsed(for: store.exportScope == .single ? photo.id : "global")
+                        }
                     ), in: 0...100).tint(p.accent)
                     Text("\(Int((spec.lutStrength ?? 100).rounded()))%")
                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(p.text)
@@ -610,6 +618,9 @@ public struct ExportStudioView: View {
                             default: $0.saturation = v
                             }
                         }
+                        if store.borderSpec(for: photo.id).hasColorAdjust {
+                            store.markToneUsed(for: store.exportScope == .single ? photo.id : "global")
+                        }
                     }
                 ), in: ranges[colorParam]).tint(p.accent)
                 Text(formatted).font(.system(size: 11, design: .monospaced)).foregroundStyle(p.text)
@@ -630,6 +641,7 @@ public struct ExportStudioView: View {
                     $0.lutPath = imported.path
                     $0.lutStrength = 100
                 }
+                store.markToneUsed(for: store.exportScope == .single ? photo.id : "global")
             } catch {
                 lutError = error.localizedDescription
             }

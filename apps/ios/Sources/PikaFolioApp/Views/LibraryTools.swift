@@ -184,6 +184,8 @@ struct SettingsView: View {
     @State private var copied = false
     @Bindable var store: PikaStore
     @State private var feedback = ""
+    @State private var confirmDeleteUsage = false
+    @State private var usageDeleted = false
     @Environment(DeviceLibrary.self) private var devices
 
     var body: some View {
@@ -199,6 +201,76 @@ struct SettingsView: View {
                     Button { devices.focus = "" } label: {
                         DeviceCard(p: store.palette)
                     }.buttonStyle(.plain)
+                }
+                if let usage = store.usageStatus, usage.available {
+                    Section {
+                        Toggle(isOn: Binding(
+                            get: { usage.basic },
+                            set: { enabled in
+                                usageDeleted = false
+                                store.configureUsage(basic: enabled, features: enabled && usage.features)
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("基础使用统计")
+                                Text("仅记录启动、前台活跃、版本与匿名设备型号/系统版本，不含照片、路径或个人信息")
+                                    .font(.caption).foregroundStyle(store.palette.textSub)
+                            }
+                        }
+                        .disabled(usage.deleting)
+
+                        Toggle(isOn: Binding(
+                            get: { usage.features },
+                            set: { enabled in
+                                usageDeleted = false
+                                store.configureUsage(basic: usage.basic, features: enabled)
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("功能使用统计")
+                                Text("仅统计看图、评分、裁切、调色、导出、拼图与快传的每日汇总次数")
+                                    .font(.caption).foregroundStyle(store.palette.textSub)
+                            }
+                        }
+                        .disabled(!usage.basic || usage.deleting)
+
+                        if usage.deleting {
+                            Text("正在提交删除请求…").font(.caption).foregroundStyle(store.palette.textSub)
+                        } else if usage.revoking && !usage.basic {
+                            Text("正在撤回上报授权…").font(.caption).foregroundStyle(store.palette.textSub)
+                        } else if usageDeleted {
+                            Text("已删除已上报统计数据").font(.caption).foregroundStyle(store.palette.keep)
+                        }
+
+                        if usage.canDelete {
+                            Button("删除已上报数据", role: .destructive) {
+                                confirmDeleteUsage = true
+                            }
+                            .disabled(usage.deleting)
+                            .confirmationDialog("删除已上报的统计数据？将关闭统计、撤销授权并清除服务端记录。",
+                                                isPresented: $confirmDeleteUsage,
+                                                titleVisibility: .visible) {
+                                Button("删除已上报数据", role: .destructive) {
+                                    usageDeleted = false
+                                    store.deleteUsageData()
+                                }
+                                Button("取消", role: .cancel) {}
+                            }
+                        }
+                    } header: {
+                        Text("使用统计")
+                    } footer: {
+                        Text("默认关闭，免登录使用，可随时关闭撤回授权或删除已上报数据。")
+                    }
+                    .task(id: "\(usage.revoking)-\(usage.deleting)") {
+                        while !Task.isCancelled && (store.usageStatus?.revoking == true || store.usageStatus?.deleting == true) {
+                            let wasDeleting = store.usageStatus?.deleting == true
+                            try? await Task.sleep(for: .milliseconds(1800))
+                            guard !Task.isCancelled else { return }
+                            let next = store.refreshUsageStatus()
+                            if wasDeleting && next?.deleting == false { usageDeleted = true }
+                        }
+                    }
                 }
                 Section {
                     Button("清理预览与临时导出") {
