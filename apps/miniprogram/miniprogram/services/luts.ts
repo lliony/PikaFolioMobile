@@ -1,4 +1,4 @@
-import { CubeLut, parseCubeLut } from '../core/lut'
+import { CubeLut, MAX_LUT_BYTES, parseCubeLut } from '../core/lut'
 
 export interface LutEntry {
   id: string
@@ -37,7 +37,10 @@ export function loadLut(id?: string): CubeLut | undefined {
   }
 }
 
-export function importLutFromFile(tempPath: string, fileName?: string): LutEntry {
+export function importLutFromFile(tempPath: string, fileName?: string, fileSize?: number): LutEntry {
+  if (typeof fileSize === 'number' && (fileSize <= 0 || fileSize > MAX_LUT_BYTES)) {
+    throw Error('滤镜文件为空或超过 20 MiB')
+  }
   const fs = wx.getFileSystemManager()
   const text = fs.readFileSync(tempPath, 'utf8') as string
   const parsed = parseCubeLut(text)

@@ -53,7 +53,7 @@ export async function draw(c: Canvas, s: Scene, limit: number, current = () => t
   const logo = brandData(s.style.brand || s.photos[0].meta.make || '')
   const images: Bitmap[] = []
   const color = s.style.color
-  const grade = !!color && !isColorIdentity(color)
+  const grade = !s.kind && !!color && !isColorIdentity(color)
   const lut = grade && color.lutId ? loadLut(color.lutId) : undefined
   // 拼图仅保留缩小后的位图，避免并发解码整组原片。单图保留原始裁切精度。
   const budget = Math.min(24000000, 2 * limit * limit) / s.photos.length

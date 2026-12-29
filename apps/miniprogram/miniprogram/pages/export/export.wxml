@@ -116,7 +116,7 @@
         </scroll-view>
         <view wx:if="{{color.lutId}}" class="row section">
           滤镜强度
-          <slider class="grow" min="0" max="100" value="{{color.lutStrength}}" data-k="lutStrength" bindchange="colorSlide" activeColor="{{theme==='dark'?'#DDBD8B':'#915108'}}" block-size="16"/>
+          <slider class="grow" min="0" max="100" value="{{color.lutStrength}}" data-k="lutStrength" bindchanging="colorChanging" bindchange="colorSlide" activeColor="{{theme==='dark'?'#DDBD8B':'#915108'}}" block-size="16"/>
           <text class="mono">{{color.lutStrength}}%</text>
         </view>
         <scroll-view scroll-x class="rail">
@@ -126,7 +126,7 @@
         </scroll-view>
         <view class="row">
           {{colorParams[colorParam].label}}
-          <slider class="grow" min="{{colorParams[colorParam].min}}" max="{{colorParams[colorParam].max}}" value="{{colorSliderVal}}" data-k="param" bindchange="colorSlide" activeColor="{{theme==='dark'?'#DDBD8B':'#915108'}}" block-size="16"/>
+          <slider class="grow" min="{{colorParams[colorParam].min}}" max="{{colorParams[colorParam].max}}" value="{{colorSliderVal}}" data-k="param" bindchanging="colorChanging" bindchange="colorSlide" activeColor="{{theme==='dark'?'#DDBD8B':'#915108'}}" block-size="16"/>
           <text class="mono">{{colorSliderLabel}}</text>
         </view>
       </view>

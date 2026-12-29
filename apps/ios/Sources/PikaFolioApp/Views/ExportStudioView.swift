@@ -553,7 +553,14 @@ public struct ExportStudioView: View {
                                 try? deleteLut(dir: dir.path, id: activeLut.id)
                                 loadLuts()
                             }
-                            store.updateBorderSpec(for: photo.id) { $0.lutPath = nil }
+                            if store.globalBorderSpec.lutPath == activeLut.path {
+                                store.globalBorderSpec.lutPath = nil
+                            }
+                            for key in Array(store.singleOverrides.keys) {
+                                if store.singleOverrides[key]?.lutPath == activeLut.path {
+                                    store.singleOverrides[key]?.lutPath = nil
+                                }
+                            }
                         }
                     }
                     if spec.hasColorAdjust {

@@ -108,10 +108,14 @@ pub fn export_batch(
                             s.watermark_style,
                             Some(WatermarkStyle::FilmDate | WatermarkStyle::Calendar)
                         )
+                        || !d::FrameStyle::from(s.clone()).color.is_identity()
                 })
         })
     {
-        return Err(d::PikaError::Unsupported("16-bit TIFF 仅供无框、无信息条和水印的净图").into());
+        return Err(d::PikaError::Unsupported(
+            "16-bit TIFF 仅供无框、无调色、无信息条和水印的净图",
+        )
+        .into());
     }
     let mut ids = std::collections::HashSet::new();
     if jobs.iter().any(|j| j.id.is_empty() || !ids.insert(&j.id)) {

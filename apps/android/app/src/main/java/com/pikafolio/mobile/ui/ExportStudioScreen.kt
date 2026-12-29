@@ -297,7 +297,11 @@ fun ExportStudioScreen(
                             scope.launch {
                                 withContext(Dispatchers.IO) { deleteLut(context.lutsDir(), item.id) }
                                 luts = withContext(Dispatchers.IO) { listLuts(context.lutsDir()) }
-                                if (mat.lutPath == item.path) change(mat.copy(lutPath = null))
+                                if (global.value.lutPath == item.path) global.value = global.value.copy(lutPath = null)
+                                overrides.keys.toList().forEach { key ->
+                                    val ov = overrides[key]
+                                    if (ov?.lutPath == item.path) overrides[key] = ov.copy(lutPath = null)
+                                }
                             }
                         }
                     )

@@ -106,10 +106,11 @@ pub fn export_edited(
                 spec.style.watermark_style,
                 Some(WatermarkStyle::FilmDate | WatermarkStyle::Calendar)
             )
-            || spec.style.watermark_png.is_some())
+            || spec.style.watermark_png.is_some()
+            || !spec.style.color.is_identity())
     {
         return Err(PikaError::Unsupported(
-            "16-bit TIFF 仅供无框、无信息条和水印的净图",
+            "16-bit TIFF 仅供无框、无调色、无信息条和水印的净图",
         ));
     }
     let (src, exif) = read(

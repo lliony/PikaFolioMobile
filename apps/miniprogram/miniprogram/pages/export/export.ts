@@ -291,7 +291,7 @@ Page({
         const file = res.tempFiles?.[0]
         if (!file) return
         try {
-          const entry = importLutFromFile(file.path, file.name)
+          const entry = importLutFromFile(file.path, file.name, file.size)
           this.setData({ luts: listLuts() })
           const color: ColorAdjust = {
             ...defaultColor,
@@ -331,6 +331,22 @@ Page({
         ? `${rawVal >= 0 ? '+' : ''}${rawVal.toFixed(1)} EV`
         : `${rawVal > 0 ? '+' : ''}${Math.round(rawVal)}`,
     })
+  },
+  colorChanging(e: Input) {
+    const k = e.currentTarget.dataset.k
+    const val = +e.detail.value
+    if (k === 'lutStrength') {
+      this.setData({ 'color.lutStrength': val })
+    } else {
+      const pMeta = colorParams[this.data.colorParam] || colorParams[0]
+      const v = pMeta.ev ? val / 10 : val
+      this.setData({
+        colorSliderVal: val,
+        colorSliderLabel: pMeta.ev
+          ? `${v >= 0 ? '+' : ''}${v.toFixed(1)} EV`
+          : `${v > 0 ? '+' : ''}${Math.round(v)}`,
+      })
+    }
   },
   colorSlide(e: Input) {
     const k = e.currentTarget.dataset.k

@@ -74,7 +74,7 @@ fun Mat.encode() = org.json.JSONObject().apply {
     put("watermarkStyle",watermarkStyle.name)
     put("watermarkSlot",watermarkSlot)
     put("recipe",recipe.name)
-    put("lutPath",lutPath)
+    if (lutPath != null) put("lutPath",lutPath)
     put("lutStrength",lutStrength.toDouble())
     put("exposure",exposure.toDouble())
     put("contrast",contrast.toDouble())
@@ -105,7 +105,7 @@ fun readFrame(obj: org.json.JSONObject) = Mat(FrameKind.valueOf(obj.getString("k
         watermarkStyle = WatermarkStyle.valueOf(obj.optString("watermarkStyle","TEXT")),
         watermarkSlot = obj.optInt("watermarkSlot",8),
         recipe = FilmRecipe.valueOf(obj.optString("recipe","CHROME")), subtitle = obj.optString("subtitle"),
-        lutPath = obj.optString("lutPath").ifBlank { null },
+        lutPath = obj.optString("lutPath").takeIf { it.isNotBlank() && it != "null" },
         lutStrength = obj.optDouble("lutStrength", 100.0).toFloat(),
         exposure = obj.optDouble("exposure", 0.0).toFloat(),
         contrast = obj.optDouble("contrast", 0.0).toFloat(),

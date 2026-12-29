@@ -48,6 +48,10 @@ pub fn import_lut(
     source_path: String,
     display_name: Option<String>,
 ) -> Result<LutItem, CoreError> {
+    let meta = fs::metadata(&source_path).map_err(d::PikaError::from)?;
+    if meta.len() == 0 || meta.len() > pika_render::lut::MAX_LUT_BYTES {
+        return Err(d::PikaError::Invalid("滤镜文件为空或超过 20 MiB").into());
+    }
     let bytes = fs::read(&source_path).map_err(d::PikaError::from)?;
     let parsed = pika_render::lut::parse_cube_lut(&bytes)?;
     let root = Path::new(&dir);
@@ -92,4 +96,27 @@ pub fn delete_lut(dir: String, id: String) -> Result<(), CoreError> {
         write_index(root, &items)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_list_delete_lut_roundtrip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("demo.cube");
+        fs::write(
+            &src,
+            "TITLE \"Test Look\"\nLUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n",
+        )
+        .unwrap();
+        let dir = tmp.path().join("store").to_string_lossy().into_owned();
+        let item = import_lut(dir.clone(), src.to_string_lossy().into_owned(), None).unwrap();
+        assert_eq!(item.name, "Test Look");
+        assert_eq!(item.size, 2);
+        assert_eq!(list_luts(dir.clone()).unwrap().len(), 1);
+        delete_lut(dir.clone(), item.id).unwrap();
+        assert!(list_luts(dir).unwrap().is_empty());
+    }
 }
