@@ -7,7 +7,8 @@ import uniffi.pika_core.BurstInput
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
@@ -20,6 +21,7 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -227,8 +229,10 @@ fun GalleryScreen(
         }
         val tileBounds = remember { mutableStateMapOf<String, Rect>() }
         var gridOrigin by remember { mutableStateOf(Offset.Zero) }
+        var dragSelecting by remember { mutableStateOf(false) }
         val latestVisible by rememberUpdatedState(visible)
         val latestSelected by rememberUpdatedState(selected)
+        val latestMulti by rememberUpdatedState(multi)
         fun hitIndex(localOffset: Offset): Int {
             val rootPos = gridOrigin + localOffset
             val list = latestVisible
@@ -242,41 +246,68 @@ fun GalleryScreen(
             Modifier.weight(1f).fillMaxWidth()
                 .onGloballyPositioned { gridOrigin = it.positionInRoot() }
                 .pointerInput(Unit) {
-                    var dragStartIdx = -1
-                    var dragSelectMode = true
-                    var baseSelection = emptySet<String>()
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { offset ->
-                            val idx = hitIndex(offset)
-                            if (idx >= 0) {
-                                multi = true
-                                dragStartIdx = idx
-                                baseSelection = latestSelected
-                                val uri = latestVisible[idx].uri
-                                dragSelectMode = uri !in baseSelection
-                                selected = if (dragSelectMode) baseSelection + uri else baseSelection - uri
-                            }
-                        },
-                        onDrag = { change, _ ->
-                            if (dragStartIdx >= 0) {
-                                change.consume()
-                                val idx = hitIndex(change.position)
-                                if (idx >= 0) {
-                                    val lo = minOf(dragStartIdx, idx)
-                                    val hi = maxOf(dragStartIdx, idx)
-                                    val rangeUris = latestVisible.subList(lo, hi + 1).map { it.uri }.toSet()
-                                    selected = if (dragSelectMode) baseSelection + rangeUris else baseSelection - rangeUris
+                    val slop = viewConfiguration.touchSlop
+                    val longPressMs = viewConfiguration.longPressTimeoutMillis
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val startIdx = hitIndex(down.position)
+                        if (startIdx < 0) return@awaitEachGesture
+                        var activeDrag = false
+                        var dragSelectMode = true
+                        var baseSelection = latestSelected
+                        val startPos = down.position
+                        val startTime = System.currentTimeMillis()
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val dx = change.position.x - startPos.x
+                                val dy = change.position.y - startPos.y
+                                val elapsed = System.currentTimeMillis() - startTime
+                                if (!activeDrag) {
+                                    val moved = kotlin.math.hypot(dx.toDouble(), dy.toDouble()) > slop
+                                    if (latestMulti && moved && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 0.8f) {
+                                        activeDrag = true
+                                    } else if (!moved && elapsed >= longPressMs) {
+                                        activeDrag = true
+                                    } else if (moved && !latestMulti) {
+                                        break
+                                    } else if (moved && latestMulti && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.4f) {
+                                        break
+                                    }
+                                    if (activeDrag) {
+                                        multi = true
+                                        dragSelecting = true
+                                        baseSelection = latestSelected
+                                        val uri = latestVisible[startIdx].uri
+                                        dragSelectMode = uri !in baseSelection
+                                        selected = if (dragSelectMode) baseSelection + uri else baseSelection - uri
+                                        change.consume()
+                                    }
+                                } else {
+                                    change.consume()
+                                    val idx = hitIndex(change.position)
+                                    if (idx >= 0) {
+                                        val lo = minOf(startIdx, idx)
+                                        val hi = maxOf(startIdx, idx)
+                                        val rangeUris = latestVisible.subList(lo, hi + 1).map { it.uri }.toSet()
+                                        selected = if (dragSelectMode) baseSelection + rangeUris else baseSelection - rangeUris
+                                    }
                                 }
                             }
-                        },
-                        onDragEnd = { dragStartIdx = -1 },
-                        onDragCancel = { dragStartIdx = -1 }
-                    )
+                        } finally {
+                            dragSelecting = false
+                        }
+                    }
                 }
         ) {
             if (visible.isEmpty()) Text("暂无照片 · 切换筛选或画册", Modifier.align(Alignment.Center), color = c.secondary)
-            LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = if (multi) 78.dp else 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                userScrollEnabled = !dragSelecting,
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = if (multi) 78.dp else 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 visible.groupBy { if (state.timeline) it.day else null }.forEach { (date, group) ->
                     if (date != null) item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
